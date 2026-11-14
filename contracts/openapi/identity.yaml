@@ -195,6 +195,33 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
   schemas:
+    AccessTokenClaims:
+      type: object
+      description: |
+        Claims of the RS256 access token issued by Identity (SAD 13.1, 15-minute lifetime).
+        Kong validates the token, sets `X-Tenant-Id` from `restaurant_id` and checks `role`
+        (SAD 6.2, 8.2). Services do not read the token. The login endpoints that issue it
+        are added in a later iteration.
+      required: [sub, restaurant_id, role, iss, iat, exp]
+      properties:
+        sub:
+          $ref: "#/components/schemas/Id"
+          description: User id.
+        restaurant_id:
+          description: Tenant of a staff member or manager; null for platform roles.
+          oneOf:
+            - $ref: "#/components/schemas/Id"
+            - type: "null"
+        role:
+          type: string
+          enum: [staff, manager, platform_tech_admin, platform_finance_admin]
+        iss:
+          type: string
+          description: Issuer; matches the key of the JWT credential configured in Kong.
+        iat:
+          type: integer
+        exp:
+          type: integer
     Id:
       type: string
       pattern: "^[A-Za-z0-9_-]{1,64}$"

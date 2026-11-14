@@ -35,8 +35,9 @@ class ServiceSettings(BaseSettings):
 
     # Pool budget (backlog F1-10). Seven services share one PostgreSQL server with
     # max_connections 100. A process holds at most DB_POOL_SIZE + DB_MAX_OVERFLOW connections:
-    # 7 services x (API process + outbox relay process) x 5 = 70, which leaves headroom for
-    # migrations, the init script and an administrator session.
+    # 7 API processes + 5 outbox relay processes (only Identity, Restaurant, Catalog,
+    # Conversation and Order publish, SAD 6.3) = 12 processes x 5 = 60, which leaves headroom
+    # for migrations, the init script and an administrator session.
     db_pool_size: int = Field(default=3, ge=1, le=20)
     db_max_overflow: int = Field(default=2, ge=0, le=20)
     db_pool_timeout: float = Field(default=5.0, gt=0, le=60, description="Seconds to wait")
