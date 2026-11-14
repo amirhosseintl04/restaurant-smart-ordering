@@ -84,12 +84,22 @@ services:
       start_period: 30s
 
   kong:
-    # Kong Gateway open source, DB-less, declarative config from gateway/kong.yml (ADR-06).
+    # Kong Gateway open source, DB-less (ADR-06). The entrypoint renders gateway/kong.yml.tmpl
+    # from the GATEWAY_* variables into KONG_DECLARATIVE_CONFIG, then starts Kong (I1-13).
     image: kong:3.9.1
+    entrypoint: ["/bin/sh", "/kong/gateway/docker-entrypoint.sh"]
+    command: ["kong", "docker-start"]
     environment:
       KONG_DATABASE: "off"
-      KONG_DECLARATIVE_CONFIG: /kong/declarative/kong.yml
+      KONG_DECLARATIVE_CONFIG: /tmp/gateway/kong.yml
       KONG_PROXY_LISTEN: 0.0.0.0:8000
+      # No Server, Via or X-Kong-* response headers (backlog F1-13).
+      KONG_HEADERS: "off"
+      # Modules the sandboxed post-function may load (gateway/kong.yml.tmpl).
+      KONG_UNTRUSTED_LUA_SANDBOX_REQUIRES: cjson.safe,kong.plugins.jwt.jwt_parser
+      GATEWAY_ADAPTER_API_KEY: ${GATEWAY_ADAPTER_API_KEY:?set GATEWAY_ADAPTER_API_KEY}
+      GATEWAY_JWT_ISSUER: ${GATEWAY_JWT_ISSUER:?set GATEWAY_JWT_ISSUER}
+      GATEWAY_JWT_PUBLIC_KEY: ${GATEWAY_JWT_PUBLIC_KEY:?set GATEWAY_JWT_PUBLIC_KEY}
       # Admin API on the container loopback only; Kong Manager (admin GUI, 8002/8445) is off.
       KONG_ADMIN_LISTEN: 127.0.0.1:8001
       KONG_ADMIN_GUI_LISTEN: "off"
@@ -98,7 +108,7 @@ services:
       KONG_ADMIN_ACCESS_LOG: /dev/stdout
       KONG_ADMIN_ERROR_LOG: /dev/stderr
     volumes:
-      - ../gateway/kong.yml:/kong/declarative/kong.yml:ro
+      - ../gateway:/kong/gateway:ro
     ports:
       # Loopback only: the development stand-in for the Nginx edge (SAD 12.1, 12.2).
       - "127.0.0.1:${KONG_PROXY_PORT:?set KONG_PROXY_PORT}:8000"
