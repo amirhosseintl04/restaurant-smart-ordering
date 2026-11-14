@@ -1,0 +1,4 @@
+# Files executed or read inside the Linux Kong container must keep LF line endings.
+*.sh text eol=lf
+*.lua text eol=lf
+*.tmpl text eol=lf
