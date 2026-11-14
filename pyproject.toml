@@ -9,6 +9,9 @@ dependencies = []
 dev = [
     "ruff>=0.8",
     "pytest>=8",
+    # Test-only driver of platform-lib (in-memory SQLite for the idempotency tests). Member dev
+    # groups are not installed by the root sync, so their test-only packages are repeated here.
+    "aiosqlite>=0.22.1",
     # The root is virtual, so `uv sync` installs members only when the root depends on them.
     # Listing them here installs every member (editable) for `uv run pytest`.
     "platform-lib",
@@ -45,7 +48,8 @@ target-version = "py312"
 src = ["libs/*/src", "services/*/src", "adapters/*/src"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "N"]
+# TID251 enforces the per-member banned-api lists (import boundaries, backlog F1-03).
+select = ["E", "F", "I", "B", "UP", "N", "TID251"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
