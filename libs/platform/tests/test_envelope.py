@@ -74,6 +74,18 @@ def test_invalid_values_are_rejected(field: str, value: object) -> None:
         parse_envelope(raw)
 
 
+@pytest.mark.parametrize("value", [1_763_000_000, 1_763_000_000.5])
+def test_numeric_occurred_at_is_rejected_like_the_schema(value: float) -> None:
+    # envelope.schema.json: occurred_at is `type: string`, so a Unix timestamp is invalid in
+    # both the dict and the wire (JSON) form, even though pydantic accepts it by default.
+    raw = _sample()
+    raw["occurred_at"] = value
+    with pytest.raises(ValidationError):
+        parse_envelope(raw)
+    with pytest.raises(ValidationError):
+        parse_envelope(json.dumps(raw).encode("utf-8"))
+
+
 @pytest.mark.parametrize("missing", sorted(SCHEMA["required"]))
 def test_every_field_is_required(missing: str) -> None:
     raw = _sample()

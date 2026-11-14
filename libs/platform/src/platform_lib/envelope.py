@@ -42,6 +42,9 @@ class EventEnvelope(BaseModel):
     @field_validator("occurred_at", mode="before")
     @classmethod
     def _require_utc(cls, value: Any) -> Any:
+        # The schema says `type: string`; pydantic would otherwise accept a Unix timestamp.
+        if not isinstance(value, str | datetime):
+            raise ValueError("occurred_at must be an ISO-8601 string")
         if isinstance(value, str) and not value.endswith("Z"):
             raise ValueError("occurred_at must be UTC with the 'Z' suffix")
         if isinstance(value, datetime) and value.utcoffset() is None:
