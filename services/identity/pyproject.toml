@@ -11,3 +11,22 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/identity_service"]
+
+# Tools only, never a workspace member: CI builds an isolated environment with
+# `uv sync --locked --package <member>`, which installs this group (ADR-15, F1-14).
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+# Import boundary (backlog F1-03): importing another service or adapter package fails
+# `ruff check` (TID251), even though every member shares the local .venv.
+[tool.ruff]
+extend = "../../pyproject.toml"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"restaurant_service".msg = "No cross-service imports; use the other service's API or events (CLAUDE.md rule 3)."
+"catalog_service".msg = "No cross-service imports; use the other service's API or events (CLAUDE.md rule 3)."
+"conversation_service".msg = "No cross-service imports; use the other service's API or events (CLAUDE.md rule 3)."
+"order_service".msg = "No cross-service imports; use the other service's API or events (CLAUDE.md rule 3)."
+"notification_service".msg = "No cross-service imports; use the other service's API or events (CLAUDE.md rule 3)."
+"analytics_service".msg = "No cross-service imports; use the other service's API or events (CLAUDE.md rule 3)."
+"bale_adapter".msg = "No cross-service imports; use the other service's API or events (CLAUDE.md rule 3)."
