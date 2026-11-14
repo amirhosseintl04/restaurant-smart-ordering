@@ -56,7 +56,10 @@ connection = None  # aio-pika robust connection, opened in the lifespan
 
 app = create_app(
     settings,
-    readiness_checks={"database": database_check(engine), "broker": broker_check(lambda: connection)},
+    readiness_checks={
+        "database": database_check(engine),
+        "broker": broker_check(lambda: connection),
+    },
 )
 ```
 
