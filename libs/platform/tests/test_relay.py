@@ -19,7 +19,7 @@ from platform_lib.context import current_correlation_id, current_event_id, curre
 from platform_lib.db import session_factory
 from platform_lib.envelope import EventEnvelope
 from platform_lib.outbox import OutboxMixin, add_to_outbox
-from platform_lib.relay import OutboxRelay, RelayOutbox, outbox_message
+from platform_lib.relay import OutboxRelay, RelayOutbox, backoff_seconds, outbox_message
 from platform_lib.settings import ServiceSettings
 
 
@@ -241,3 +241,8 @@ def test_settings_defaults_for_relay_and_consumer(monkeypatch: pytest.MonkeyPatc
     settings = ServiceSettings(service_name="order-service")
     assert (settings.outbox_poll_interval, settings.outbox_batch_size) == (0.5, 20)
     assert settings.consumer_prefetch == 4
+
+
+def test_backoff_doubles_after_consecutive_failures_and_is_capped() -> None:
+    assert [backoff_seconds(1.0, n) for n in (1, 2, 3, 4)] == [1.0, 2.0, 4.0, 8.0]
+    assert backoff_seconds(1.0, 50) == 30.0

@@ -13,8 +13,9 @@ When the batch was not full the relay sleeps `OUTBOX_POLL_INTERVAL` seconds.
 Delivery is at least once: a crash or lost confirm between the broker's ack and the commit
 leaves the row unpublished, so it is sent again later; consumers drop the duplicate through
 `processed_events` (`platform_lib.outbox.process_once`). A failed publish stops the batch,
-keeps the order of the remaining rows, records `attempts` and `last_error`, and is retried on
-the next poll; the robust connection reconnects after a broker restart.
+keeps the order of the remaining rows, records `attempts` and `last_error`, and is retried
+after a doubling back-off (capped at 30 s); the robust connection reconnects after a broker
+restart.
 """
 
 import asyncio
@@ -45,6 +46,7 @@ from platform_lib.topology import (
 
 PUBLISH_TIMEOUT_SECONDS = 10.0
 MAX_ERROR_LENGTH = 2000
+MAX_BACKOFF_SECONDS = 30.0
 
 logger = get_logger(__name__)
 
@@ -91,6 +93,11 @@ class AmqpOutboxPublisher:
         await self._exchange.publish(
             outbox_message(row), routing_key=row.routing_key, mandatory=True, timeout=self._timeout
         )
+
+
+def backoff_seconds(poll_interval: float, failures: int) -> float:
+    """Wait after `failures` consecutive failed polls: doubling, capped at 30 seconds."""
+    return min(poll_interval * 2 ** max(failures - 1, 0), MAX_BACKOFF_SECONDS)
 
 
 @dataclass(frozen=True)
@@ -167,13 +174,17 @@ class OutboxRelay:
     async def run(self, stop: asyncio.Event, poll_interval: float = 1.0) -> None:
         """Poll until `stop` is set; the batch in progress is finished and committed first."""
         logger.info("outbox_relay_started", batch_size=self.batch_size, poll_interval=poll_interval)
+        failures = 0
         while not stop.is_set():
             try:
                 result = await self.publish_batch()
             except Exception as exc:  # noqa: BLE001 - e.g. database restart; retry later
                 logger.warning("outbox_poll_failed", error=f"{type(exc).__name__}: {exc}")
                 result = BatchResult(0, True)
-            if result.failed or result.published < self.batch_size:
+            failures = failures + 1 if result.failed else 0
+            if result.failed:
+                await wait_or_stop(stop, backoff_seconds(poll_interval, failures))
+            elif result.published < self.batch_size:
                 await wait_or_stop(stop, poll_interval)
         logger.info("outbox_relay_stopped")
 
@@ -193,7 +204,8 @@ async def run_relay(
     if not settings.rabbitmq_url:
         raise ValueError("RABBITMQ_URL is not set")
     stop = stop or asyncio.Event()
-    engine = create_engine(settings)
+    # One transaction at a time: one connection is enough (pool budget, F1-10).
+    engine = create_engine(settings, pool_size=1, max_overflow=0)
     connection = await connect(settings.rabbitmq_url)
     try:
         channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
