@@ -23,7 +23,7 @@ packages = ["src/platform_lib"]
 # Tools and test-only drivers, never a workspace member: CI builds an isolated environment with
 # `uv sync --locked --package platform-lib`, which installs this group (ADR-15, F1-14).
 [dependency-groups]
-dev = ["aiosqlite>=0.22.1", "pytest>=8", "ruff>=0.8"]
+dev = ["aiosqlite>=0.22.1", "jsonschema>=4.23", "pytest>=8", "pyyaml>=6.0", "ruff>=0.8", "schemathesis>=3.39"]
 
 # Import boundary (backlog F1-03): importing another service or adapter package fails
 # `ruff check` (TID251), even though every member shares the local .venv.
