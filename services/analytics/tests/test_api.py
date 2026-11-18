@@ -1,10 +1,19 @@
-"""Health endpoints and the background consumer lifecycle (SAD 13.2)."""
+"""Health endpoints and the background consumer lifecycle (SAD 13.2, F1-29).
 
-import asyncio
+Restart with backoff and the stop timeout are tested once in `platform_lib.background`.
+"""
+
+import time
+from typing import Any
 
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncEngine
 
-from analytics_service.infrastructure.broker import BackgroundConsumer
+from analytics_service.api.app import build_app
+from analytics_service.infrastructure.models import ProcessedEvent
+from platform_lib.settings import ServiceSettings
+
+AMQP = "amqp://guest:guest@localhost:5672/"
 
 
 def test_health_live(client: TestClient) -> None:
@@ -31,46 +40,39 @@ def test_consumer_not_started_without_broker(client: TestClient) -> None:
     assert client.app.state.consumer.running is False
 
 
-def test_background_consumer_restarts_after_failure_and_stops_cleanly() -> None:
-    attempts: list[int] = []
-    stopped = asyncio.Event()
+class FakeRunner:
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self.stopped = False
 
-    async def run(stop: asyncio.Event) -> None:
-        attempts.append(len(attempts))
-        if len(attempts) < 3:
-            raise ConnectionError("broker down")
+    async def __call__(self, settings, sessions, model, handlers, *, stop) -> None:
+        self.calls.append((sessions, model, handlers))
         await stop.wait()
-        stopped.set()
+        self.stopped = True
 
-    async def main() -> None:
-        consumer = BackgroundConsumer(run, initial_backoff_s=0.01, max_backoff_s=0.02)
-        consumer.start()
-        for _ in range(200):
-            if len(attempts) == 3:
+
+def test_lifespan_runs_the_consumer_on_its_own_engine(engine: AsyncEngine) -> None:
+    runner = FakeRunner()
+    settings = ServiceSettings(
+        service_name="analytics-service", database_url="sqlite://", rabbitmq_url=AMQP
+    )
+    app = build_app(
+        settings,
+        engine=engine,
+        consumer_engine=engine,
+        runner=runner,
+        configure_logs=False,
+    )
+    with TestClient(app):
+        for _ in range(100):
+            if runner.calls:
                 break
-            await asyncio.sleep(0.01)
-        assert consumer.running
-        await consumer.stop()
-        assert not consumer.running
-
-    asyncio.run(main())
-    assert len(attempts) == 3
-    assert stopped.is_set()
-
-
-def test_background_consumer_stop_times_out_on_a_stuck_runner() -> None:
-    async def run(stop: asyncio.Event) -> None:
-        await asyncio.sleep(3600)
-
-    async def main() -> None:
-        consumer = BackgroundConsumer(run, stop_timeout_s=0.05)
-        consumer.start()
-        await asyncio.sleep(0)
-        await consumer.stop()
-        assert not consumer.running
-
-    asyncio.run(main())
-
-
-def test_stop_without_start_is_a_no_op() -> None:
-    asyncio.run(BackgroundConsumer(lambda stop: stop.wait()).stop())
+            time.sleep(0.01)  # the app runs on the TestClient's own loop
+        assert app.state.consumer.running
+        sessions, model, handlers = runner.calls[0]
+        assert sessions is not app.state.sessions  # not the API session factory (F1-37)
+        assert sessions.kw["bind"] is engine
+        assert model is ProcessedEvent
+        assert set(handlers) == set(app.state.handlers)
+    assert runner.stopped
+    assert not app.state.consumer.running
