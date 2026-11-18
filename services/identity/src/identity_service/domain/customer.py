@@ -1,7 +1,8 @@
 """Member customer and channel identity (SAD 4.2, 8.1; `Customer` in `identity.yaml`).
 
 Pure Python: no framework, no database. A member customer belongs to exactly one restaurant
-(tenant) and is known by its identity in a chat channel, e.g. the Bale user ID (SAD 2.4).
+(tenant) and is known through one or more channel identities, e.g. the Bale user ID (SAD 2.4).
+A Bale member who later uses web chat stays the same customer with a second channel identity.
 """
 
 import re
@@ -31,7 +32,7 @@ def _require_id(value: str, field: str) -> None:
 
 @dataclass(frozen=True, slots=True)
 class ChannelIdentity:
-    """Who the customer is in one channel: channel name plus the channel's user ID."""
+    """Who a customer is in one channel: channel name plus the channel's user ID."""
 
     channel: str
     external_user_id: str
@@ -47,11 +48,10 @@ class ChannelIdentity:
 
 @dataclass(frozen=True, slots=True)
 class Customer:
-    """A member customer of one tenant."""
+    """A member customer of one tenant, independent of any channel."""
 
     customer_id: str
     tenant_id: str
-    identity: ChannelIdentity
     display_name: str | None
     registered_at: datetime
 
@@ -64,3 +64,11 @@ class Customer:
             )
         if self.registered_at.tzinfo is None:
             raise InvalidCustomerError("registered_at must be timezone-aware")
+
+
+@dataclass(frozen=True, slots=True)
+class IdentifiedCustomer:
+    """A customer as recognised through one of its channel identities (the lookup result)."""
+
+    customer: Customer
+    identity: ChannelIdentity

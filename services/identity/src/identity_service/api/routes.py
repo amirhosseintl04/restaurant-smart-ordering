@@ -56,9 +56,9 @@ async def get_customer_by_channel(
     external_user_id: Annotated[str, Query(min_length=1, max_length=128)],
 ) -> CustomerOut:
     try:
-        customer = await use_case.execute(tenant, channel, external_user_id)
+        found = await use_case.execute(tenant, channel, external_user_id)
     except CustomerNotFoundError:
         raise ProblemError(
             ProblemType.NOT_FOUND, detail="No member customer for this channel identity."
         ) from None
-    return CustomerOut.from_domain(customer)
+    return CustomerOut.from_domain(found)

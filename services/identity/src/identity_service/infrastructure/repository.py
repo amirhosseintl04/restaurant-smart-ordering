@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from identity_service.domain.customer import ChannelIdentity, Customer
-from identity_service.infrastructure.models import CustomerRow
+from identity_service.infrastructure.models import ChannelIdentityRow, CustomerRow
 
 
 def _aware(value: datetime) -> datetime:
@@ -18,7 +18,6 @@ def to_domain(row: CustomerRow) -> Customer:
     return Customer(
         customer_id=row.customer_id,
         tenant_id=row.tenant_id,
-        identity=ChannelIdentity(channel=row.channel, external_user_id=row.external_user_id),
         display_name=row.display_name,
         registered_at=_aware(row.registered_at),
     )
@@ -31,11 +30,19 @@ class SqlCustomerRepository:
     async def get_by_channel_identity(
         self, tenant_id: str, identity: ChannelIdentity
     ) -> Customer | None:
+        # Join on both key columns so an identity can only reach a customer of its own tenant.
         row = await self._session.scalar(
-            select(CustomerRow).where(
+            select(CustomerRow)
+            .join(
+                ChannelIdentityRow,
+                (ChannelIdentityRow.tenant_id == CustomerRow.tenant_id)
+                & (ChannelIdentityRow.customer_id == CustomerRow.customer_id),
+            )
+            .where(
                 CustomerRow.tenant_id == tenant_id,
-                CustomerRow.channel == identity.channel,
-                CustomerRow.external_user_id == identity.external_user_id,
+                ChannelIdentityRow.tenant_id == tenant_id,
+                ChannelIdentityRow.channel == identity.channel,
+                ChannelIdentityRow.external_user_id == identity.external_user_id,
             )
         )
         return None if row is None else to_domain(row)

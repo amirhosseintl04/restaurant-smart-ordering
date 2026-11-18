@@ -5,7 +5,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from identity_service.domain.customer import Customer
+from identity_service.domain.customer import IdentifiedCustomer
 
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 CHANNEL_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
@@ -21,13 +21,13 @@ class CustomerOut(BaseModel):
     registered_at: datetime
 
     @classmethod
-    def from_domain(cls, customer: Customer) -> "CustomerOut":
+    def from_domain(cls, found: IdentifiedCustomer) -> "CustomerOut":
         return cls(
-            customer_id=customer.customer_id,
-            channel=customer.identity.channel,
-            external_user_id=customer.identity.external_user_id,
-            display_name=customer.display_name,
-            registered_at=customer.registered_at,
+            customer_id=found.customer.customer_id,
+            channel=found.identity.channel,
+            external_user_id=found.identity.external_user_id,
+            display_name=found.customer.display_name,
+            registered_at=found.customer.registered_at,
         )
 
 

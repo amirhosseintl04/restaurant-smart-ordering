@@ -9,5 +9,5 @@ class CustomerRepository(Protocol):
     async def get_by_channel_identity(
         self, tenant_id: str, identity: ChannelIdentity
     ) -> Customer | None:
-        """The customer of `tenant_id` with this channel identity, or None for a guest."""
+        """The customer of `tenant_id` owning this channel identity, or None for a guest."""
         ...
