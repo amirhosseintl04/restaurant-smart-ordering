@@ -60,10 +60,10 @@ class FakeBroker:
         self.started = False
         self.closed = False
 
-    async def start(self) -> None:
+    def start(self) -> None:
         self.started = True
 
-    async def close(self) -> None:
+    async def stop(self) -> None:
         self.closed = True
 
 
