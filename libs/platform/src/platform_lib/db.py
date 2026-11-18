@@ -38,6 +38,20 @@ def create_engine(settings: ServiceSettings, **kwargs: object) -> AsyncEngine:
     return create_async_engine(url, **options)
 
 
+def create_worker_engine(settings: ServiceSettings, **kwargs: object) -> AsyncEngine:
+    """One-connection engine for a worker that runs one transaction at a time (F1-10).
+
+    The outbox relay and the consumer runner use it, so each holds at most one connection
+    beside the API pool. SQLite (unit tests) keeps its default pool.
+    """
+    if (
+        settings.database_url
+        and make_url(async_database_url(settings.database_url)).get_backend_name() == "sqlite"
+    ):
+        return create_engine(settings, **kwargs)
+    return create_engine(settings, **({"pool_size": 1, "max_overflow": 0} | kwargs))
+
+
 def session_factory(engine: AsyncEngine) -> async_sessionmaker:
     return async_sessionmaker(engine, expire_on_commit=False)
 

@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 
 from platform_lib.context import bound_context
-from platform_lib.db import create_engine, session_factory
+from platform_lib.db import create_worker_engine, session_factory
 from platform_lib.envelope import utc_now
 from platform_lib.lifecycle import install_shutdown_handlers, wait_or_stop
 from platform_lib.logs import configure_logging, get_logger
@@ -205,7 +205,7 @@ async def run_relay(
         raise ValueError("RABBITMQ_URL is not set")
     stop = stop or asyncio.Event()
     # One transaction at a time: one connection is enough (pool budget, F1-10).
-    engine = create_engine(settings, pool_size=1, max_overflow=0)
+    engine = create_worker_engine(settings)
     connection = await connect(settings.rabbitmq_url)
     try:
         channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
