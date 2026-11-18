@@ -144,3 +144,13 @@ def test_broker_check() -> None:
 
     assert asyncio.run(broker_check(lambda: Connection())())  # type: ignore[arg-type,return-value]
     assert not asyncio.run(broker_check(lambda: None)())
+
+
+def test_plan_accepts_short_test_delays_but_not_other_suffixes() -> None:
+    from platform_lib.topology import RetryDelay
+
+    short = tuple(RetryDelay(d.suffix, 100) for d in RETRY_DELAYS)
+    plan = queue_plan(queue_for("order-service"), short)
+    assert [d.arguments.get("x-message-ttl") for d in plan[1:4]] == [100, 100, 100]
+    with pytest.raises(ValueError):
+        queue_plan(queue_for("order-service"), (RetryDelay(".retry.1s", 1000),))

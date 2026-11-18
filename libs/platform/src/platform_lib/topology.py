@@ -14,7 +14,8 @@ Per consumer queue `<q>` (all durable, on the default exchange unless stated):
 A consumer that fails on a message republishes it to `retry_target(queue, retries_done)`
 and acks the original: the first three failures go to the three delay queues in order, the
 fourth goes to the DLQ (`MAX_RETRY_ATTEMPTS` delayed attempts after the first delivery).
-Publishing itself belongs to the outbox relay (I1-05) and the consumers.
+Publishing belongs to the outbox relay (`platform_lib.relay`) and the consumer runner
+(`platform_lib.consumer`).
 
 The client is aio-pika: asyncio-native like FastAPI, maintained, supports publisher confirms
 (needed by the relay, ADR-10) and robust reconnecting connections.
@@ -121,8 +122,16 @@ class QueueDeclaration:
     bindings: tuple[str, ...] = ()
 
 
-def queue_plan(queue: ConsumerQueue) -> list[QueueDeclaration]:
-    """Every queue a consumer needs, with arguments and exchange bindings (pure data)."""
+def queue_plan(
+    queue: ConsumerQueue, delays: tuple[RetryDelay, ...] = RETRY_DELAYS
+) -> list[QueueDeclaration]:
+    """Every queue a consumer needs, with arguments and exchange bindings (pure data).
+
+    `delays` exists only so integration tests can declare a throw-away queue with short TTLs;
+    the suffixes must stay those of `RETRY_DELAYS`, because `retry_target` routes by suffix.
+    """
+    if [d.suffix for d in delays] != [d.suffix for d in RETRY_DELAYS]:
+        raise ValueError("retry delay suffixes must match RETRY_DELAYS")
     plan = [
         QueueDeclaration(
             queue.name,
@@ -130,7 +139,7 @@ def queue_plan(queue: ConsumerQueue) -> list[QueueDeclaration]:
             queue.bindings,
         )
     ]
-    for delay in RETRY_DELAYS:
+    for delay in delays:
         plan.append(
             QueueDeclaration(
                 queue.name + delay.suffix,
@@ -156,13 +165,14 @@ async def declare_consumer_topology(
     channel: AbstractChannel,
     queue: ConsumerQueue,
     exchange_name: str = DEFAULT_EVENTS_EXCHANGE,
+    delays: tuple[RetryDelay, ...] = RETRY_DELAYS,
 ) -> None:
     """Declare the exchange, the consumer queue with its bindings, retry queues and DLQ.
 
     Idempotent: declaring an existing queue with the same arguments is a no-op in RabbitMQ.
     """
     exchange = await declare_exchange(channel, exchange_name)
-    for declaration in queue_plan(queue):
+    for declaration in queue_plan(queue, delays):
         declared = await channel.declare_queue(
             declaration.name, durable=True, arguments=declaration.arguments
         )
