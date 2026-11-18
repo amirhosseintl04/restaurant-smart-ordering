@@ -272,6 +272,9 @@ guardrails or the technology stack needs a new ADR and the human's approval befo
     API keys or the JWT public key, so `gateway/kong.yml.tmpl` is rendered from `.env` by an
     entrypoint at container start; nothing real is committed.
   - Roles (approved 2026-11-18): a `manager` may use every path open to `staff` (SAD 11.2).
+  - Tenancy (approved 2026-11-18): `restaurants` in Restaurant has no separate `tenant_id`
+    column because it is the list of tenants; its `id` is the tenant id. Every other tenant
+    table, including future `subscriptions`, `invoices` and `api_keys`, has `tenant_id` (SAD 8.2).
 - **Alternatives considered:** Following the SAD literally in each point. Cost: duplicate
   edits on retry, Notification having to keep its own order state, and no machine-checkable
   errors.
