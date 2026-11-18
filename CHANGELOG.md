@@ -19,3 +19,4 @@ iteration numbers from the SAD (section 17.1) until the first tagged release.
 
 - ADR-15 (per-member CI pipelines with isolated environments) added to `docs/decisions.md` and SAD section 14; SAD 12.5 closing sentence refined.
 - ADR-16 (I1-02 contract decisions) added to `docs/decisions.md` and SAD section 14; SAD 4.2 now lists `RestaurantRegistered` among Order's consumed events.
+- ADR-15 and ADR-16 updated: isolated CI environments use per-member `dev` groups (F1-14); retry semantics of `max_attempts`, access token claims and gateway problem types recorded (F1-20).
