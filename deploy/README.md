@@ -55,10 +55,29 @@ docker compose --env-file .env -f deploy/docker-compose.yml -f deploy/docker-com
 | --- | --- | --- |
 | `postgres` | `pgvector/pgvector:0.8.1-pg16` | Volume `pg-data`; init scripts from `postgres/init/` |
 | `rabbitmq` | `rabbitmq:3.13.7-management` | Volume `mq-data`; fixed hostname so the node keeps its data (ADR-05) |
-| `kong` | `kong:3.9.1` | Open source, DB-less, `gateway/kong.yml` mounted read-only (ADR-06) |
+| `kong` | `kong:3.9.1` | Open source, DB-less, `gateway/` mounted read-only; config rendered at start (ADR-06) |
 
 RabbitMQ starts empty apart from its user: the exchange `domain.events`, the queues, retry
 queues and DLQs of SAD 7.3 are declared by the services through `libs/platform`.
+
+## Kong
+
+The `kong` container starts through `gateway/docker-entrypoint.sh`, which renders
+`gateway/kong.yml.tmpl` into `KONG_DECLARATIVE_CONFIG` (`/tmp/gateway/kong.yml`, inside the
+container only) and then runs the image entrypoint. The credentials come from three variables
+in `.env`, because Kong OSS cannot read them through a vault reference:
+
+| Variable | Meaning |
+| --- | --- |
+| `GATEWAY_ADAPTER_API_KEY` | API key of the development channel adapter of tenant `rest_42` |
+| `GATEWAY_JWT_ISSUER` | `iss` claim of Identity's access tokens |
+| `GATEWAY_JWT_PUBLIC_KEY` | Identity's RS256 public key (PEM, one line, `\n` between lines) |
+
+If one is missing or empty the container exits before Kong starts and the log names the
+variable (`docker compose ... logs kong`). The `.env.example` public key is a throwaway whose
+private key was discarded, so with it no token is accepted. Routes, plugins and the error
+format are described in `gateway/README.md`; `KONG_HEADERS=off` hides the `Server` and `Via`
+headers (backlog F1-13).
 
 ## PostgreSQL init script
 

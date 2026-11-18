@@ -32,7 +32,11 @@ COMPOSE_FILE = REPO_ROOT / "deploy" / "docker-compose.yml"
 DEV_OVERRIDE = REPO_ROOT / "deploy" / "docker-compose.dev.yml"
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
 INIT_SCRIPT = REPO_ROOT / "deploy" / "postgres" / "init" / "01-create-service-databases.sh"
-KONG_CONFIG = REPO_ROOT / "gateway" / "kong.yml"
+GATEWAY_DIR = REPO_ROOT / "gateway"
+KONG_TEMPLATE = GATEWAY_DIR / "kong.yml.tmpl"
+KONG_ENTRYPOINT = GATEWAY_DIR / "docker-entrypoint.sh"
+KONG_RENDERER = GATEWAY_DIR / "render-config.lua"
+TEMPLATE_PLACEHOLDER = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)\}")
 
 SERVICES = (
     "identity",
@@ -228,14 +232,68 @@ def test_dev_override_publishes_only_postgres_and_rabbitmq_on_loopback() -> None
     assert targets == {"postgres": {5432}, "rabbitmq": {5672, 15672}}
 
 
-def test_kong_is_db_less_with_a_read_only_declarative_config(services: dict) -> None:
+def test_kong_is_db_less_and_renders_its_config_from_the_read_only_template(
+    services: dict,
+) -> None:
+    """I1-13: Kong OSS cannot resolve vault references in credentials, so the entrypoint renders
+    gateway/kong.yml.tmpl from the environment before Kong starts (ADR-06)."""
     kong = services["kong"]
     environment = kong["environment"]
     assert environment["KONG_DATABASE"] == "off"
+    assert kong["volumes"] == ["../gateway:/kong/gateway:ro"]
+    assert kong["entrypoint"] == ["/bin/sh", "/kong/gateway/docker-entrypoint.sh"]
+    assert kong["command"] == ["kong", "docker-start"]
     target = environment["KONG_DECLARATIVE_CONFIG"]
-    assert f"../gateway/kong.yml:{target}:ro" in kong["volumes"], (
-        "gateway/kong.yml must be mounted read-only at KONG_DECLARATIVE_CONFIG (ADR-06)"
+    assert target.endswith(".yml") and not target.startswith("/kong/gateway/"), (
+        "Kong loads the rendered copy, never the read-only template"
     )
+    assert not (GATEWAY_DIR / "kong.yml").exists(), "no stale declarative config may remain"
+
+
+def test_kong_sends_no_server_or_via_headers(services: dict) -> None:
+    """Backlog F1-13: the gateway does not advertise itself."""
+    assert services["kong"]["environment"]["KONG_HEADERS"] == "off"
+
+
+def test_kong_template_placeholders_come_from_the_environment(
+    services: dict, env_example: dict[str, str]
+) -> None:
+    environment = services["kong"]["environment"]
+    placeholders = set(TEMPLATE_PLACEHOLDER.findall(KONG_TEMPLATE.read_text(encoding="utf-8")))
+    assert placeholders, "credentials in the template must be environment placeholders"
+    gateway_variables = {key for key in environment if key.startswith("GATEWAY_")}
+    assert gateway_variables == placeholders, "Kong must receive exactly the template variables"
+    for name in sorted(placeholders):
+        assert environment[name] == f"${{{name}:?set {name}}}", f"{name} must be required"
+        assert name in env_example, f".env.example is missing {name}"
+
+
+def test_kong_template_holds_no_literal_credentials() -> None:
+    text = KONG_TEMPLATE.read_text(encoding="utf-8")
+    credentials = re.findall(r"^\s*-?\s*(?:key|rsa_public_key):\s*(.*)$", text, flags=re.MULTILINE)
+    assert len(credentials) >= 3, "adapter key, JWT issuer key and RS256 public key"
+    for value in credentials:
+        assert TEMPLATE_PLACEHOLDER.fullmatch(value.strip()), f"literal credential: {value!r}"
+
+
+def test_kong_template_routes_no_internal_or_health_path() -> None:
+    """SAD 11.3: /internal/* and /health/* are reachable only on the internal network."""
+    text = KONG_TEMPLATE.read_text(encoding="utf-8")
+    paths = re.findall(r'"(~?/[^"]*)"', text)
+    assert paths, "no route paths found in the template"
+    for path in paths:
+        assert not re.match(r"~?/(internal|health)", path), f"{path} must not be routed"
+    assert '"~/v1/chat/messages$"' in text
+
+
+def test_kong_scripts_have_unix_line_endings_and_fail_fast() -> None:
+    for path in (KONG_TEMPLATE, KONG_ENTRYPOINT, KONG_RENDERER):
+        assert b"\r" not in path.read_bytes(), f"{path.name}: CRLF breaks it inside the container"
+    entrypoint = KONG_ENTRYPOINT.read_text(encoding="utf-8")
+    assert entrypoint.startswith("#!/bin/sh\n")
+    assert "set -eu" in entrypoint
+    assert entrypoint.index("render-config.lua") < entrypoint.index("exec /docker-entrypoint.sh")
+    assert "os.exit(1)" in KONG_RENDERER.read_text(encoding="utf-8")
 
 
 def test_kong_admin_api_never_listens_beyond_the_container_loopback(services: dict) -> None:
@@ -247,7 +305,7 @@ def test_kong_admin_api_never_listens_beyond_the_container_loopback(services: di
 
 
 def test_kong_declarative_config_has_a_format_version() -> None:
-    text = KONG_CONFIG.read_text(encoding="utf-8")
+    text = KONG_TEMPLATE.read_text(encoding="utf-8")
     assert re.search(r'^_format_version:\s*"3\.0"\s*$', text, flags=re.MULTILINE)
 
 

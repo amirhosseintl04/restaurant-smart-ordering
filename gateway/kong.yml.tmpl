@@ -1,0 +1,329 @@
+# Kong Gateway 3.9 OSS declarative configuration, DB-less (SAD 6.2, 8.2, 11.2, 13.1; ADR-06).
+#
+# This is a template: gateway/docker-entrypoint.sh renders it from the environment at container
+# start (render-config.lua) and Kong loads the rendered copy. Placeholders are written as a
+# dollar sign with the variable name in braces and are replaced by quoted strings; the variables
+# are listed in .env.example. Never put a real credential in this file.
+#
+# Duties (SAD 6.2): routing of the SAD 11.2 public paths, API key and JWT validation, basic role
+# check, rate limiting, X-Correlation-Id, and X-Tenant-Id set by the gateway only (SAD 8.2).
+# No business logic. /internal/* and /health/* are not routed (SAD 11.3).
+#
+# Route tags drive the global post-function:
+#   auth:none      no credential needed (login, refresh)
+#   caller:adapter a channel adapter API key (key-auth) may call the route
+#   role:<role>    a JWT with this role claim may call the route (AccessTokenClaims, identity.yaml)
+_format_version: "3.0"
+
+services:
+  - name: conversation
+    url: http://conversation-svc:8000
+    routes:
+      - name: chat-messages
+        methods: [POST]
+        paths: ["~/v1/chat/messages$"]
+        strip_path: false
+        tags: ["caller:adapter"]
+        plugins:
+          - name: key-auth
+            config:
+              key_names: [apikey]
+              key_in_header: true
+              key_in_query: false
+              key_in_body: false
+              hide_credentials: true
+
+  - name: order
+    url: http://order-svc:8000
+    routes:
+      - name: orders-list
+        methods: [GET]
+        paths: ["~/v1/orders$"]
+        strip_path: false
+        tags: ["role:staff", "role:manager"]
+        plugins:
+          - name: jwt
+            config: &jwt-config
+              key_claim_name: iss
+              claims_to_verify: [exp]
+              header_names: [authorization]
+              uri_param_names: []
+              cookie_names: []
+      - name: order-detail
+        # Staff (JWT) or adapter (API key), SAD 11.2: either credential passes ("logical OR"
+        # through the anonymous consumer); the post-function rejects the anonymous consumer.
+        methods: [GET]
+        paths: ["~/v1/orders/[A-Za-z0-9_-]+$"]
+        strip_path: false
+        tags: ["caller:adapter", "role:staff", "role:manager"]
+        plugins:
+          - name: jwt
+            config:
+              <<: *jwt-config
+              anonymous: anonymous
+          - name: key-auth
+            config:
+              key_names: [apikey]
+              key_in_header: true
+              key_in_query: false
+              key_in_body: false
+              hide_credentials: true
+              anonymous: anonymous
+      - name: order-status
+        methods: [PATCH]
+        paths: ["~/v1/orders/[A-Za-z0-9_-]+/status$"]
+        strip_path: false
+        tags: ["role:staff", "role:manager"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+      - name: order-cancel
+        methods: [POST]
+        paths: ["~/v1/orders/[A-Za-z0-9_-]+/cancel$"]
+        strip_path: false
+        tags: ["role:staff", "role:manager"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+
+  - name: catalog
+    url: http://catalog-svc:8000
+    routes:
+      - name: menu-items
+        methods: [GET, POST]
+        paths: ["~/v1/menu-items$"]
+        strip_path: false
+        tags: ["role:manager"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+      - name: menu-item
+        methods: [PATCH]
+        paths: ["~/v1/menu-items/[A-Za-z0-9_-]+$"]
+        strip_path: false
+        tags: ["role:manager"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+      - name: menu-item-availability
+        methods: [PATCH]
+        paths: ["~/v1/menu-items/[A-Za-z0-9_-]+/availability$"]
+        strip_path: false
+        tags: ["role:staff", "role:manager"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+      - name: menu-item-complements
+        methods: [PUT]
+        paths: ["~/v1/menu-items/[A-Za-z0-9_-]+/complements$"]
+        strip_path: false
+        tags: ["role:manager"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+      - name: promotions
+        methods: [GET, POST]
+        paths: ["~/v1/promotions$"]
+        strip_path: false
+        tags: ["role:manager"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+
+  - name: analytics
+    url: http://analytics-svc:8000
+    routes:
+      - name: reports
+        methods: [GET]
+        paths: ["~/v1/reports/(suggestions|sales)$"]
+        strip_path: false
+        tags: ["role:manager"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+
+  - name: identity
+    url: http://identity-svc:8000
+    routes:
+      - name: auth
+        methods: [POST]
+        paths: ["~/v1/auth/(login|refresh)$"]
+        strip_path: false
+        tags: ["auth:none"]
+      - name: staff
+        methods: [POST]
+        paths: ["~/v1/staff$"]
+        strip_path: false
+        tags: ["role:manager"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+
+  - name: restaurant
+    url: http://restaurant-svc:8000
+    routes:
+      - name: admin-restaurants
+        methods: [POST]
+        paths:
+          - "~/v1/admin/restaurants$"
+          - "~/v1/admin/restaurants/[A-Za-z0-9_-]+/suspend$"
+        strip_path: false
+        tags: ["role:platform_tech_admin"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+      - name: admin-plans
+        methods: [GET, POST]
+        paths: ["~/v1/admin/plans$"]
+        strip_path: false
+        tags: ["role:platform_finance_admin"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+      - name: admin-invoices
+        methods: [GET]
+        paths: ["~/v1/admin/invoices$"]
+        strip_path: false
+        tags: ["role:platform_finance_admin"]
+        plugins:
+          - name: jwt
+            config: *jwt-config
+
+routes:
+  # Everything else, including /internal/* and /health/* (SAD 11.3), ends here: 404 not-found.
+  # The body is replaced by the problem+json rewrite in the global post-function.
+  - name: not-routed
+    paths: ["/"]
+    plugins:
+      - name: request-termination
+        config:
+          status_code: 404
+          message: Not found
+
+consumers:
+  # Development channel adapter of tenant rest_42 (I1-15). custom_id is the tenant id the
+  # gateway puts into X-Tenant-Id (SAD 8.2 item 1).
+  - username: dev-adapter-rest_42
+    custom_id: rest_42
+    keyauth_credentials:
+      - key: ${GATEWAY_ADAPTER_API_KEY}
+  # Identity's RS256 signing key (SAD 13.1). The token's iss claim selects this credential;
+  # the tenant comes from the restaurant_id claim, not from this consumer.
+  - username: identity-issuer
+    jwt_secrets:
+      - key: ${GATEWAY_JWT_ISSUER}
+        algorithm: RS256
+        rsa_public_key: ${GATEWAY_JWT_PUBLIC_KEY}
+  # Placeholder for "no credential" on routes that accept either an API key or a JWT.
+  - username: anonymous
+
+plugins:
+  - name: correlation-id
+    config:
+      header_name: X-Correlation-Id
+      generator: uuid
+      echo_downstream: true
+
+  - name: rate-limiting
+    # Per consumer: one bucket per adapter key (that is, per tenant) and one for the Identity
+    # issuer; requests without a consumer fall back to the client IP (SAD 13.1).
+    config:
+      minute: 120
+      limit_by: consumer
+      policy: local
+      fault_tolerant: true
+
+  - name: post-function
+    # Runs last (priority -1000), after jwt (1450), key-auth (1250) and rate-limiting (910).
+    config:
+      access:
+        - |
+          local jwt_parser = require "kong.plugins.jwt.jwt_parser"
+
+          return function()
+            -- SAD 8.2 item 2: the tenant header comes from the gateway only.
+            kong.service.request.clear_header("X-Tenant-Id")
+
+            local route = kong.router.get_route()
+            if not route or not route.service then
+              return
+            end
+            local tags = {}
+            for _, tag in ipairs(route.tags or {}) do
+              tags[tag] = true
+            end
+            if tags["auth:none"] then
+              return
+            end
+
+            local token = kong.ctx.shared.authenticated_jwt_token
+            if token then
+              local jwt = jwt_parser:new(token)
+              local claims = jwt and jwt.claims or {}
+              local role = claims.role
+              if type(role) ~= "string" or not tags["role:" .. role] then
+                return kong.response.exit(403)
+              end
+              local tenant = claims.restaurant_id
+              if type(tenant) == "string" and tenant ~= "" then
+                kong.service.request.set_header("X-Tenant-Id", tenant)
+              elseif role == "staff" or role == "manager" then
+                return kong.response.exit(403)
+              end
+              return
+            end
+
+            -- No JWT: an API key credential, or the anonymous consumer of a logical-OR route.
+            local consumer = kong.client.get_consumer()
+            if not consumer or not kong.client.get_credential() then
+              return kong.response.exit(401)
+            end
+            if not tags["caller:adapter"] then
+              return kong.response.exit(403)
+            end
+            if type(consumer.custom_id) ~= "string" or consumer.custom_id == "" then
+              return kong.response.exit(403)
+            end
+            kong.service.request.set_header("X-Tenant-Id", consumer.custom_id)
+          end
+      header_filter:
+        - |
+          -- ADR-16 G6: errors generated by the gateway are RFC 9457 problem+json.
+          local PROBLEMS = {
+            [401] = { slug = "unauthorized", title = "Unauthorized" },
+            [403] = { slug = "forbidden", title = "Forbidden" },
+            [404] = { slug = "not-found", title = "Not found" },
+            [429] = { slug = "too-many-requests", title = "Too many requests" },
+          }
+
+          return function()
+            local status = kong.response.get_status()
+            local problem = PROBLEMS[status]
+            if not problem or kong.response.get_source() == "service" then
+              return
+            end
+            kong.ctx.plugin.problem = {
+              type = "https://api.example.com/problems/" .. problem.slug,
+              title = problem.title,
+              status = status,
+              correlation_id = kong.response.get_header("X-Correlation-Id")
+                or kong.request.get_header("X-Correlation-Id"),
+            }
+            kong.response.set_header("Content-Type", "application/problem+json")
+            kong.response.clear_header("Content-Length")
+          end
+      body_filter:
+        - |
+          local cjson = require "cjson.safe"
+
+          return function()
+            local problem = kong.ctx.plugin.problem
+            if not problem then
+              return
+            end
+            -- nil until the last chunk; the original chunks are discarded meanwhile.
+            if kong.response.get_raw_body() == nil then
+              return
+            end
+            kong.response.set_raw_body(cjson.encode(problem))
+          end
