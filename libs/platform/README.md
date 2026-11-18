@@ -18,8 +18,9 @@ imports of any service or adapter package.
 | `topology` | Exchange, consumer queues, retry queues, DLQ; `declare_consumer_topology` | 7.3 |
 | `db` | Async engine with the pool budget, `database_check` | 8.1, F1-10 |
 | `outbox` | `OutboxMixin`, `ProcessedEventMixin`, `add_to_outbox`, `process_once` | 6.3, ADR-10 |
-| `relay` | Outbox relay process: `python -m platform_lib.relay` | 6.3, ADR-10, I1-05 |
+| `relay` | Outbox relay `run_relay` (also `python -m platform_lib.relay`) | 6.3, ADR-10, I1-05 |
 | `consumer` | `run_consumer`: process once, retry queues, DLQ | 6.3, 7.3, 10.4, F1-16 |
+| `background` | `BrokerConnection`, `consumer_supervisor`, `relay_supervisor`, `background_lifespan` | 6.3, 13.2, F1-29 |
 | `lifecycle` | Graceful shutdown on SIGTERM / SIGINT for the worker processes | 13.2 |
 
 ## Environment variables
@@ -42,31 +43,28 @@ count as unset, because Compose renders an unset `${VAR}` as an empty string.
 | `OUTBOX_BATCH_SIZE` | no | `100` | Relay: rows locked and published per transaction (1 to 1000) |
 | `CONSUMER_PREFETCH` | no | `10` | Consumer: unacknowledged messages delivered at once (1 to 1000) |
 
-Pool budget (F1-10): an API process opens at most `DB_POOL_SIZE + DB_MAX_OVERFLOW` = 5
-connections. The worker processes handle one transaction at a time and use one connection
-each: the relay creates its engine with `pool_size=1, max_overflow=0`, and a consumer entry
-module should do the same. Seven API processes (35), five relays (5) and five consumers (5)
-use at most 45 of PostgreSQL's 100 `max_connections`, leaving room for migrations and
-administration.
+Pool budget (F1-10): an API pool opens at most `DB_POOL_SIZE + DB_MAX_OVERFLOW` = 5
+connections. The relay and the consumer run one transaction at a time inside the same web
+process and each uses its own one-connection engine (`create_worker_engine`:
+`pool_size=1, max_overflow=0`), never the API pool. Seven API pools (35), five relays (5) and
+five consumers (5) use at most 45 of PostgreSQL's 100 `max_connections`, leaving room for
+migrations and administration; a service that both publishes and consumes holds 7.
 
 ## Use in a service
 
 ```python
 from platform_lib.app import create_app
+from platform_lib.background import BrokerConnection
 from platform_lib.db import create_engine, database_check
 from platform_lib.settings import get_settings
-from platform_lib.topology import broker_check
 
 settings = get_settings()
 engine = create_engine(settings)
-connection = None  # aio-pika robust connection, opened in the lifespan
+broker = BrokerConnection(settings.rabbitmq_url)  # started in the lifespan, see below
 
 app = create_app(
     settings,
-    readiness_checks={
-        "database": database_check(engine),
-        "broker": broker_check(lambda: connection),
-    },
+    readiness_checks={"database": database_check(engine), "broker": broker.check()},
 )
 ```
 
@@ -74,65 +72,87 @@ Raise contract errors with `raise ProblemError(ProblemType.ITEM_UNAVAILABLE, det
 unavailable_items=[...])`. Consume events with `process_once(sessions, ProcessedEvent,
 envelope, handler)` so a redelivery has no second effect.
 
-## Outbox relay (publishing services)
+## Background work in the web process (F1-29)
 
-Identity, Restaurant, Catalog, Conversation and Order run one relay process beside the API
-process, from the same image, with the same `SERVICE_NAME`, `DATABASE_URL` and `RABBITMQ_URL`:
+Each Compose block runs only uvicorn, so a service runs its relay and its consumer as
+supervised asyncio tasks of its app lifespan (`platform_lib.background`); no extra process or
+Compose block is needed:
 
-```bash
-python -m platform_lib.relay
-```
+- `BrokerConnection(settings.rabbitmq_url)`: the readiness connection. The first connect runs
+  in the background with a doubling backoff (1 s to 30 s), so `/health/live` answers at once
+  and `/health/ready` reports `broker: failed` until it is open. `broker.check()` is the
+  readiness check.
+- `relay_supervisor(settings)` and `consumer_supervisor(settings, sessions, ProcessedEvent,
+  handlers)`: a `Supervisor` that runs `run_relay` / `run_consumer`, restarts it after a
+  failure (e.g. broker or database down) with the same backoff, and on stop sets its stop
+  event, waits for the batch or message in progress (up to 35 s) and only then cancels it.
+  Without `RABBITMQ_URL` (or `DATABASE_URL` for the relay) the supervisor logs
+  `background_task_disabled` and never starts.
+- `background_lifespan(*components, dispose=[engines])`: starts the components in order; on
+  shutdown stops them in reverse order and disposes the engines.
 
-Each poll locks up to `OUTBOX_BATCH_SIZE` unpublished `outbox` rows oldest first with
-`FOR UPDATE SKIP LOCKED` (two relay processes never publish the same row), publishes each
-envelope to `domain.events` with its routing key as a persistent message, waits for the
-publisher confirm and sets `published_at` in the same transaction. A failed publish keeps the
-row (with `attempts` and `last_error`) and retries after a doubling back-off capped at 30 s;
-the connection reconnects after a broker restart. On start the relay declares the consumer
-queues of SAD 7.3 (idempotent), so an event is never unroutable before its consumer first
-runs. Delivery is at least once: a crash between the confirm and the commit republishes the
-row, and consumers drop the duplicate. SIGTERM finishes the current batch and exits. Log
-lines carry `event_id`, `correlation_id` and `tenant_id`.
-
-The relay maps the `outbox` table itself (`RelayOutbox`), so the service only has to create
-the table from `OutboxMixin` in its Alembic migration. The Compose block for the relay
-process is a Lead change (backlog F1-09).
-
-## Consumer runner (consuming services)
-
-Catalog, Conversation, Order, Notification and Analytics run one consumer process. The
-service writes a small entry module and starts it with `python -m <name>_service.consumer`:
+A publishing service (Identity, Restaurant, Catalog, Conversation, Order):
 
 ```python
-import asyncio
-
-from platform_lib.consumer import run_consumer
-from platform_lib.db import create_engine, session_factory
-from platform_lib.logs import configure_logging
-from platform_lib.settings import get_settings
-
-from notification_service.infrastructure.models import ProcessedEvent
-from notification_service.application.handlers import on_order_created, on_order_cancelled
+settings = get_settings()
+engine = create_engine(settings)                 # API pool
+broker = BrokerConnection(settings.rabbitmq_url)
+relay = relay_supervisor(settings)               # opens its own one-connection engine
 
 
-async def main() -> None:
-    settings = get_settings()
-    configure_logging(settings.service_name, settings.log_level)
-    engine = create_engine(settings, pool_size=1, max_overflow=0)  # one message at a time
-    try:
-        await run_consumer(
-            settings,
-            session_factory(engine),
-            ProcessedEvent,
-            handlers={"OrderCreated": on_order_created, "OrderCancelled": on_order_cancelled},
-            install_signal_handlers=True,
-        )
-    finally:
-        await engine.dispose()
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async with background_lifespan(broker, relay, dispose=[engine]):
+        yield
 
 
-asyncio.run(main())
+app = create_app(
+    settings,
+    lifespan=lifespan,
+    readiness_checks={"database": database_check(engine), "broker": broker.check()},
+)
 ```
+
+A consuming service (Notification, Analytics; later Catalog, Conversation, Order) passes the
+sessions of a worker engine, never the API engine:
+
+```python
+consumer_engine = create_worker_engine(settings)  # one message at a time: one connection
+consumer = consumer_supervisor(
+    settings,
+    session_factory(consumer_engine),
+    ProcessedEvent,
+    handlers={"OrderCreated": on_order_created, "OrderCancelled": on_order_cancelled},
+)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    async with background_lifespan(broker, consumer, dispose=[engine, consumer_engine]):
+        yield
+```
+
+A service that does both lists `broker, relay, consumer`. Tests pass a fake runner
+(`runner=...`) or a fake component with `start()` and `async stop()`.
+
+## Outbox relay
+
+Each poll locks up to `OUTBOX_BATCH_SIZE` unpublished `outbox` rows oldest first with
+`FOR UPDATE SKIP LOCKED` (two relays never publish the same row), publishes each envelope to
+`domain.events` with its routing key as a persistent message, waits for the publisher confirm
+and sets `published_at` in the same transaction. A failed publish keeps the row (with
+`attempts` and `last_error`) and retries after a doubling back-off capped at 30 s; the
+connection reconnects after a broker restart. On start the relay declares the consumer queues
+of SAD 7.3 (idempotent), so an event is never unroutable before its consumer first runs.
+Delivery is at least once: a crash between the confirm and the commit republishes the row,
+and consumers drop the duplicate. Stopping finishes the current batch. Log lines carry
+`event_id`, `correlation_id` and `tenant_id`.
+
+The relay maps the `outbox` table itself (`RelayOutbox`), so the service only has to create
+the table from `OutboxMixin` in its Alembic migration. `python -m platform_lib.relay` still
+runs it as a standalone process (SIGTERM-aware) if a deployment ever needs one.
+
+## Consumer runner
 
 A handler is `async def handler(session: AsyncSession, envelope: EventEnvelope) -> None`. It
 runs inside `process_once`: its changes and the `processed_events` row commit together, so a
@@ -151,7 +171,7 @@ unacked):
   (ADR-16: `max_attempts: 3`). If that republish fails, the original is nacked with requeue.
 
 `correlation_id`, `tenant_id` and `event_id` are bound to every log line of a message.
-SIGTERM cancels the consumer, lets the message in progress finish (up to 30 s) and closes the
+Stopping cancels the consumer, lets the message in progress finish (up to 30 s) and closes the
 connection, which returns any other unacked message to the queue.
 
 ## Integration tests
