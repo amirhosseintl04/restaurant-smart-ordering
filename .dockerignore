@@ -1,0 +1,18 @@
+# Build context is the repository root (deploy/docker-compose.yml). Keep images small and free of
+# local state and secrets.
+.git
+.venv
+.claude
+.github
+.pytest_cache
+.ruff_cache
+**/__pycache__
+**/*.pyc
+.env
+.env.*
+!.env.example
+secrets/
+docs/
+deploy/
+gateway/
+**/tests/

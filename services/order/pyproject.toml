@@ -3,7 +3,11 @@ name = "order-service"
 version = "0.1.0"
 description = "Order service"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "platform-lib",
+    "alembic>=1.14",
+    "uvicorn>=0.32",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -15,7 +19,7 @@ packages = ["src/order_service"]
 # Tools only, never a workspace member: CI builds an isolated environment with
 # `uv sync --locked --package <member>`, which installs this group (ADR-15, F1-14).
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.8"]
+dev = ["aiosqlite>=0.22.1", "pytest>=8", "ruff>=0.8"]
 
 # Import boundary (backlog F1-03): importing another service or adapter package fails
 # `ruff check` (TID251), even though every member shares the local .venv.
