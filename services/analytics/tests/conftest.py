@@ -116,6 +116,8 @@ def tables(engine: AsyncEngine) -> Tables:
 @pytest.fixture
 def client(engine: AsyncEngine) -> Iterator[TestClient]:
     settings = ServiceSettings(service_name="analytics-service", database_url="sqlite://")
-    app = build_app(settings, engine=engine, connect_broker=False, configure_logs=False)
+    app = build_app(
+        settings, engine=engine, consumer_engine=engine, connect_broker=False, configure_logs=False
+    )
     with TestClient(app) as test_client:
         yield test_client

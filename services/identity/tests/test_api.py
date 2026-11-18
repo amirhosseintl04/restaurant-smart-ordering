@@ -2,8 +2,12 @@
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.pool import NullPool
 
 from identity_service.api import app as app_module
+from identity_service.api.app import build_app
+from platform_lib.db import create_engine
+from platform_lib.settings import ServiceSettings
 
 PROBLEM_JSON = "application/problem+json"
 PATH = "/internal/customers/by-channel"
@@ -40,6 +44,34 @@ def test_lifespan_starts_and_closes_the_broker(app_factory, broker) -> None:
     with TestClient(app_factory(broker)):
         assert broker.started
         assert not broker.closed
+    assert broker.closed
+
+
+class FakeRelay:
+    def __init__(self, log: list[str]) -> None:
+        self.log = log
+
+    def start(self) -> None:
+        self.log.append("relay started")
+
+    async def stop(self) -> None:
+        self.log.append("relay stopped")
+
+
+def test_lifespan_runs_the_outbox_relay_after_the_broker(database_url, broker) -> None:
+    log: list[str] = []
+    settings = ServiceSettings(service_name="identity-service", database_url=database_url)
+    app = build_app(
+        settings,
+        engine=create_engine(settings, poolclass=NullPool),
+        broker=broker,
+        relay=FakeRelay(log),
+        configure_logs=False,
+    )
+    with TestClient(app):
+        assert broker.started
+        assert log == ["relay started"]
+    assert log == ["relay started", "relay stopped"]
     assert broker.closed
 
 

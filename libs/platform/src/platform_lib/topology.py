@@ -21,12 +21,14 @@ The client is aio-pika: asyncio-native like FastAPI, maintained, supports publis
 (needed by the relay, ADR-10) and robust reconnecting connections.
 """
 
+import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
 import aio_pika
 from aio_pika.abc import AbstractChannel, AbstractExchange, AbstractRobustConnection
+from aio_pika.connection import make_url
 
 from platform_lib.settings import DEFAULT_EVENTS_EXCHANGE
 
@@ -181,8 +183,20 @@ async def declare_consumer_topology(
 
 
 async def connect(url: str) -> AbstractRobustConnection:
-    """A reconnecting connection to RABBITMQ_URL."""
-    return await aio_pika.connect_robust(url)
+    """A reconnecting connection to RABBITMQ_URL.
+
+    Same as `aio_pika.connect_robust`, but a failed or cancelled first attempt closes the
+    connection object: otherwise its internal reconnect task keeps running, swallows
+    cancellation and blocks the event loop's shutdown (F1-29).
+    """
+    connection = aio_pika.RobustConnection(make_url(url))
+    try:
+        await connection.connect()
+    except BaseException:
+        with contextlib.suppress(Exception):
+            await connection.close()
+        raise
+    return connection
 
 
 def broker_check(

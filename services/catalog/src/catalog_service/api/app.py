@@ -3,6 +3,10 @@
 `uvicorn catalog_service.api.app:app` serves the process-wide app, built on first access from
 the environment (`platform_lib.settings`). Tests call `build_app` with their own settings,
 engine and clock instead, so importing this module needs no environment.
+
+The lifespan keeps the readiness broker connection and runs the outbox relay for `catalog_db`
+as a supervised background task (`platform_lib.background`, F1-29); `connect_broker=False`
+starts neither.
 """
 
 from collections.abc import AsyncIterator
@@ -14,11 +18,15 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from catalog_service.api.routes import router
 from catalog_service.application.use_cases import Clock
-from catalog_service.infrastructure.broker import BrokerConnection
 from platform_lib.app import create_app
+from platform_lib.background import (
+    BackgroundComponent,
+    BrokerConnection,
+    background_lifespan,
+    relay_supervisor,
+)
 from platform_lib.db import create_engine, database_check, session_factory
 from platform_lib.settings import ServiceSettings, get_settings
-from platform_lib.topology import broker_check
 
 
 def utc_now() -> datetime:
@@ -32,29 +40,26 @@ def build_app(
     engine: AsyncEngine | None = None,
     clock: Clock = utc_now,
     connect_broker: bool = True,
+    relay: BackgroundComponent | None = None,
     configure_logs: bool = True,
 ) -> FastAPI:
     settings = settings or get_settings()
     owns_engine = engine is None
     engine = engine or create_engine(settings)
     broker = BrokerConnection(settings.rabbitmq_url)
+    relay = relay or relay_supervisor(settings)
+    components: tuple[BackgroundComponent, ...] = (broker, relay) if connect_broker else ()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-        if connect_broker:
-            broker.start()
-        try:
+        async with background_lifespan(*components, dispose=[engine] if owns_engine else []):
             yield
-        finally:
-            await broker.stop()
-            if owns_engine:
-                await engine.dispose()
 
     app = create_app(
         settings,
         readiness_checks={
             "database": database_check(engine),
-            "broker": broker_check(lambda: broker.connection),
+            "broker": broker.check(),
         },
         title="Catalog Service API",
         lifespan=lifespan,
@@ -64,6 +69,7 @@ def build_app(
     app.state.sessions = session_factory(engine)
     app.state.clock = clock
     app.state.broker = broker
+    app.state.relay = relay
     app.include_router(router)
     return app
 

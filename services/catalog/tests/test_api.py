@@ -7,7 +7,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from catalog_service.api.app import build_app
 from catalog_service.infrastructure.models import MenuItemRow
+from platform_lib.settings import ServiceSettings
 
 TENANT = {"X-Tenant-Id": "rest_42"}
 QUOTE = "/internal/catalog/price-quote"
@@ -194,3 +196,29 @@ def test_health(client: TestClient) -> None:
     assert ready.status_code == 200
     assert ready.json() == {"status": "ok", "checks": {"database": "ok", "broker": "ok"}}
     client.app.state.broker.connection = None
+
+
+class FakeRelay:
+    def __init__(self) -> None:
+        self.events: list[str] = []
+
+    def start(self) -> None:
+        self.events.append("start")
+
+    async def stop(self) -> None:
+        self.events.append("stop")
+
+
+def test_lifespan_runs_the_outbox_relay(engine) -> None:
+    relay = FakeRelay()
+    settings = ServiceSettings(service_name="catalog-service", database_url="sqlite://")
+    app = build_app(settings, engine=engine, relay=relay, configure_logs=False)
+    with TestClient(app):
+        assert relay.events == ["start"]
+    assert relay.events == ["start", "stop"]
+    assert app.state.broker.connection is None  # no RABBITMQ_URL: never connected
+
+
+def test_relay_is_not_started_without_the_broker(client: TestClient) -> None:
+    assert client.app.state.relay.name == "catalog-service-relay"
+    assert not client.app.state.relay.running
