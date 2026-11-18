@@ -1,0 +1,87 @@
+"""Health endpoints of the Restaurant service (SAD 13.2, `contracts/openapi/restaurant.yaml`)."""
+
+from fastapi.testclient import TestClient
+
+from platform_lib.db import create_engine
+from platform_lib.settings import ServiceSettings
+from restaurant_service.api.app import create_restaurant_app
+from restaurant_service.infrastructure.broker import Connect
+
+
+class FakeConnection:
+    is_closed = False
+
+    async def close(self) -> None:
+        self.is_closed = True
+
+
+async def connect_ok(url: str) -> FakeConnection:
+    return FakeConnection()
+
+
+async def connect_refused(url: str) -> FakeConnection:
+    raise ConnectionRefusedError(url)
+
+
+def _settings(rabbitmq_url: str | None) -> ServiceSettings:
+    return ServiceSettings(
+        service_name="restaurant-service",
+        database_url="sqlite+aiosqlite://",
+        rabbitmq_url=rabbitmq_url,
+    )
+
+
+def _client(connect: Connect, rabbitmq_url: str | None = "amqp://x@broker/") -> TestClient:
+    settings = _settings(rabbitmq_url)
+    app = create_restaurant_app(
+        settings,
+        engine=create_engine(settings),
+        broker_connect=connect,
+        configure_logs=False,
+    )
+    return TestClient(app)
+
+
+def _wait_ready(client: TestClient) -> dict:
+    # The broker connects in a background task started by the lifespan; poll briefly.
+    for _ in range(50):
+        response = client.get("/health/ready")
+        if response.status_code == 200:
+            return response.json()
+    return response.json()
+
+
+def test_live_is_ok() -> None:
+    with _client(connect_ok) as client:
+        response = client.get("/health/live")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_ready_when_database_and_broker_are_reachable() -> None:
+    with _client(connect_ok) as client:
+        body = _wait_ready(client)
+    assert body == {"status": "ok", "checks": {"database": "ok", "broker": "ok"}}
+
+
+def test_not_ready_when_broker_is_unreachable() -> None:
+    with _client(connect_refused) as client:
+        response = client.get("/health/ready")
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "unavailable",
+        "checks": {"database": "ok", "broker": "failed"},
+    }
+
+
+def test_not_ready_without_broker_url() -> None:
+    with _client(connect_ok, rabbitmq_url=None) as client:
+        response = client.get("/health/ready")
+    assert response.status_code == 503
+    assert response.json()["checks"]["broker"] == "failed"
+
+
+def test_health_response_echoes_correlation_id() -> None:
+    with _client(connect_ok) as client:
+        response = client.get("/health/live", headers={"X-Correlation-Id": "corr-123"})
+    assert response.headers["X-Correlation-Id"] == "corr-123"
