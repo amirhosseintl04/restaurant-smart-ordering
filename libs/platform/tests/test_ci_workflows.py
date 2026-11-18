@@ -262,7 +262,8 @@ def test_structure_workflow_runs_the_structural_tests_on_structural_changes() ->
         "libs/platform/tests/test_workspace_layout.py",
         ".github/workflows/order.yml",
         "deploy/docker-compose.yml",
-        "gateway/kong.yml",
+        "gateway/kong.yml.tmpl",
+        "gateway/docker-entrypoint.sh",
         ".env.example",
         *SHARED_INPUTS[:3],
     ):

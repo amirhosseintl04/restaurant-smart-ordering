@@ -31,7 +31,7 @@ pyproject.toml          uv workspace root; members libs/*, services/*, adapters/
 services/<name>/        identity, restaurant, catalog, conversation, order, notification, analytics
   pyproject.toml  src/<name>_service/{api,application,domain,infrastructure}/  tests/   (src layout, ADR-14)
 adapters/bale/          channel adapter (src/bale_adapter/), no business logic
-gateway/kong.yml        declarative routes and plugins
+gateway/kong.yml.tmpl   declarative routes and plugins, rendered from .env at Kong start
 contracts/openapi/      one OpenAPI 3.1 spec per service
 contracts/events/       one JSON Schema per event + envelope
 libs/platform/          src/platform_lib/: technical code only (logging, outbox relay, envelope, health, middleware)
