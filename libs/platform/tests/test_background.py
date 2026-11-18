@@ -294,3 +294,16 @@ def test_worker_engine_uses_one_connection_on_postgresql() -> None:
 def test_worker_engine_keeps_the_sqlite_default_pool() -> None:
     engine = create_worker_engine(_settings(database_url="sqlite+aiosqlite://"))
     asyncio.run(engine.dispose())
+
+
+def test_failed_first_connect_leaves_no_reconnect_task() -> None:
+    from platform_lib.topology import connect
+
+    async def scenario() -> None:
+        with pytest.raises(Exception):  # noqa: B017 - refused or unreachable, either is fine
+            await connect("amqp://guest:guest@127.0.0.1:1/")
+        await asyncio.sleep(0)
+        leftovers = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+        assert leftovers == []
+
+    asyncio.run(scenario())
