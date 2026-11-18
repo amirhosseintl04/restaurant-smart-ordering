@@ -7,6 +7,7 @@ import pytest
 from identity_service.domain.customer import (
     ChannelIdentity,
     Customer,
+    IdentifiedCustomer,
     InvalidCustomerError,
 )
 
@@ -44,7 +45,6 @@ def _customer(**overrides: object) -> Customer:
     fields: dict[str, object] = {
         "customer_id": "cus_9001",
         "tenant_id": "rest_42",
-        "identity": ChannelIdentity("bale", "98123456"),
         "display_name": "علی",
         "registered_at": NOW,
     }
@@ -77,3 +77,11 @@ def test_customer_ids_must_be_opaque_url_safe_ids(field: str, value: str) -> Non
 def test_customer_registered_at_must_be_timezone_aware() -> None:
     with pytest.raises(InvalidCustomerError, match="registered_at"):
         _customer(registered_at=datetime(2026, 11, 13, 9, 40, 12))
+
+
+def test_one_customer_may_be_identified_through_several_channels() -> None:
+    customer = _customer()
+    bale = IdentifiedCustomer(customer, ChannelIdentity("bale", "98123456"))
+    web = IdentifiedCustomer(customer, ChannelIdentity("web", "w-ali-1"))
+    assert bale.customer == web.customer
+    assert bale != web

@@ -36,18 +36,43 @@ def _inspect(url: str, fn):  # type: ignore[no-untyped-def]
     return asyncio.run(run())
 
 
-def test_upgrade_creates_customers_and_outbox(migrated_url: str) -> None:
+TENANT_TABLES = ("customers", "channel_identities", "outbox")
+
+
+def test_upgrade_creates_customers_channel_identities_and_outbox(migrated_url: str) -> None:
     tables = _inspect(migrated_url, lambda c: set(inspect(c).get_table_names()))
-    assert {"customers", "outbox"} <= tables
+    assert set(TENANT_TABLES) <= tables
 
 
 def test_every_tenant_data_table_has_tenant_id(migrated_url: str) -> None:
     def columns(connection):  # type: ignore[no-untyped-def]
         inspector = inspect(connection)
-        return {t: {c["name"] for c in inspector.get_columns(t)} for t in ("customers", "outbox")}
+        return {t: {c["name"] for c in inspector.get_columns(t)} for t in TENANT_TABLES}
 
     for table, names in _inspect(migrated_url, columns).items():
         assert "tenant_id" in names, table
+
+
+def test_channel_identity_is_unique_per_tenant_and_points_to_a_customer_of_that_tenant(
+    migrated_url: str,
+) -> None:
+    def keys(connection):  # type: ignore[no-untyped-def]
+        inspector = inspect(connection)
+        return (
+            inspector.get_pk_constraint("channel_identities")["constrained_columns"],
+            [
+                (fk["constrained_columns"], fk["referred_table"], fk["referred_columns"])
+                for fk in inspector.get_foreign_keys("channel_identities")
+            ],
+            inspector.get_pk_constraint("customers")["constrained_columns"],
+        )
+
+    identity_key, foreign_keys, customer_key = _inspect(migrated_url, keys)
+    assert identity_key == ["tenant_id", "channel", "external_user_id"]
+    assert foreign_keys == [
+        (["tenant_id", "customer_id"], "customers", ["tenant_id", "customer_id"])
+    ]
+    assert customer_key == ["tenant_id", "customer_id"]
 
 
 def test_migration_matches_the_models(migrated_url: str) -> None:

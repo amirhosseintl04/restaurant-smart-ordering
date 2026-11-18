@@ -12,29 +12,37 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
 from identity_service.api.app import build_app
-from identity_service.infrastructure.models import Base, CustomerRow
+from identity_service.infrastructure.models import Base, ChannelIdentityRow, CustomerRow
 from platform_lib.db import create_engine
 from platform_lib.settings import ServiceSettings
 
 REGISTERED_AT = datetime(2026, 11, 13, 9, 40, 12, tzinfo=UTC)
 
 # Same Bale user in two restaurants: a customer is a member of one tenant only (SAD 8.2).
-SEED = (
+# Ali of restaurant 42 also uses web chat and stays one customer with two channel identities.
+CUSTOMERS = (
     CustomerRow(
-        customer_id="cus_9001",
         tenant_id="rest_42",
-        channel="bale",
-        external_user_id="98123456",
+        customer_id="cus_9001",
         display_name="علی",
         registered_at=REGISTERED_AT,
     ),
     CustomerRow(
-        customer_id="cus_7001",
         tenant_id="rest_77",
-        channel="bale",
-        external_user_id="98123456",
+        customer_id="cus_7001",
         display_name=None,
         registered_at=REGISTERED_AT,
+    ),
+)
+IDENTITIES = (
+    ChannelIdentityRow(
+        tenant_id="rest_42", channel="bale", external_user_id="98123456", customer_id="cus_9001"
+    ),
+    ChannelIdentityRow(
+        tenant_id="rest_42", channel="web", external_user_id="w-ali-1", customer_id="cus_9001"
+    ),
+    ChannelIdentityRow(
+        tenant_id="rest_77", channel="bale", external_user_id="98123456", customer_id="cus_7001"
     ),
 )
 
@@ -64,11 +72,10 @@ async def _seed(url: str) -> None:
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
     async with engine.begin() as connection:
-        for row in SEED:
+        for row in (*CUSTOMERS, *IDENTITIES):
+            table = type(row).__table__
             await connection.execute(
-                CustomerRow.__table__.insert().values(
-                    {c.name: getattr(row, c.name) for c in CustomerRow.__table__.columns}
-                )
+                table.insert().values({c.name: getattr(row, c.name) for c in table.columns})
             )
     await engine.dispose()
 

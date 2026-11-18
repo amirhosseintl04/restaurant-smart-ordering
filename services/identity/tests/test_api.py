@@ -83,6 +83,32 @@ def test_customer_of_another_tenant_is_invisible(client: TestClient) -> None:
     assert own.json()["display_name"] is None
 
 
+def test_two_channel_identities_resolve_to_the_same_customer(client: TestClient) -> None:
+    bale = client.get(PATH, params=ALI, headers=TENANT_42)
+    web = client.get(
+        PATH, params={"channel": "web", "external_user_id": "w-ali-1"}, headers=TENANT_42
+    )
+    assert bale.status_code == web.status_code == 200
+    assert bale.json()["customer_id"] == web.json()["customer_id"] == "cus_9001"
+    # The response echoes the identity that was looked up (`Customer` in identity.yaml).
+    assert web.json() == {
+        "customer_id": "cus_9001",
+        "channel": "web",
+        "external_user_id": "w-ali-1",
+        "display_name": "علی",
+        "registered_at": "2026-11-13T09:40:12Z",
+    }
+
+
+def test_web_identity_of_one_tenant_is_invisible_to_another(client: TestClient) -> None:
+    response = client.get(
+        PATH,
+        params={"channel": "web", "external_user_id": "w-ali-1"},
+        headers={"X-Tenant-Id": "rest_77"},
+    )
+    assert response.status_code == 404
+
+
 @pytest.mark.parametrize("headers", [{}, {"X-Tenant-Id": "  "}])
 def test_missing_tenant_header_answers_400_tenant_required(
     client: TestClient, headers: dict
