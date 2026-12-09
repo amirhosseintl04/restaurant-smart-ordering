@@ -86,6 +86,8 @@ class PromotionRow(Base):
     discount: Mapped[int] = mapped_column(Integer)
     valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     valid_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # NULL while active; set once PromotionExpired was published (I2-03a).
+    expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
 
 
 class ComplementRule(Base):
