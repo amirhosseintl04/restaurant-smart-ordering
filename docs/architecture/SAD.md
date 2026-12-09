@@ -20,6 +20,7 @@
 | 3 | Section 12.4 updated to the src layout of the uv workspace members; ADR-13 (proposed) and ADR-14 (src layout) added to section 14 | 2026-11-13 |
 | 4 | Section 12.5 closing sentence refined; ADR-15 (per-member CI pipelines) added to section 14 | 2026-11-13 |
 | 5 | Section 4.2: Order consumes `RestaurantRegistered` and `RestaurantSuspended`; ADR-16 (I1-02 contract decisions) added to section 14 | 2026-11-14 |
+| 6 | Section 10.4 retry flow (republish with confirms, then ack); sections 6.1 and 12.2 gain the Conversation to Catalog snapshot call and Identity to RabbitMQ (D1-05); ADR-17 (Iteration 1 runtime decisions) added to section 14 | 2026-12-09 |
 
 ### Table of Contents
 
@@ -357,6 +358,7 @@ One rule governs all communication: **critical, immediate operations are synchro
 | Conversation | Order | Sync | Internal REST | The customer must see the order confirmation immediately |
 | Order | Catalog | Sync | Internal REST | Price and availability integrity is critical (QA-SEC2) |
 | Conversation | Identity | Sync (once per session) | Internal REST | Member-customer profile is needed to complete the order |
+| Conversation | Catalog | Sync (rare) | Internal REST | Rebuilds the menu read model from the Catalog snapshot (SAD 8.3); not on the ordering path |
 | Conversation | LLM provider | Sync | HTTPS | Reply generation is part of the critical path |
 | Order | Notification, Analytics | Async | Event | Side effect; must not slow down or block ordering |
 | Catalog | Conversation | Async | Event | Updates the menu read model; a few seconds of delay is acceptable |
@@ -792,7 +794,7 @@ sequenceDiagram
         BB-->>NO: 200 OK
         NO->>NO: record e1 in processed_events, ack
     else Bale API keeps failing
-        NO->>MB: nack, retry after 10s, 1m, 5m
+        NO->>MB: republish to the retry queue (publisher confirm), then ack; retry after 10s, 1m, 5m
         MB->>MB: after 3 attempts move to notification.q.dlq
         Note over MB: alert raised for DLQ inspection
     end
@@ -965,6 +967,7 @@ flowchart TB
     S4 --> S5
     S5 --> S3
     S4 --> S1
+    S4 --> S3
     S1 --> PG
     S2 --> PG
     S3 --> PG
@@ -972,6 +975,7 @@ flowchart TB
     S5 --> PG
     S6 --> PG
     S7 --> PG
+    S1 -.-> MQ
     S2 -.-> MQ
     S3 -.-> MQ
     S4 -.-> MQ
@@ -1106,6 +1110,7 @@ In v1, metrics are derived from logs. Prometheus, Grafana and distributed tracin
 | ADR-14 | src layout for every workspace member (`services/<name>/src/<name>_service/`, `libs/platform/src/platform_lib/`) | Flat layout as drawn in SAD 12.4 v1.0 | A package is importable only when installed in the workspace environment, so no accidental imports from the working directory; uv's default layout | Deeper paths; pytest runs in `importlib` import mode |
 | ADR-15 | Per-member CI pipelines with isolated environments (GitHub Actions, reusable workflow, path filters on direct inputs) | One matrix workflow with a third-party path-filter action; full root `uv sync` per job; floating action tags | Undeclared dependencies and cross-service imports fail in CI; transparent filters; pinned actions limit supply-chain risk | Image build, Compose tests and deploy deferred; pinned SHAs need periodic updates |
 | ADR-16 | I1-02 contract decisions: where contracts add to or differ from the SAD (idempotent item edits, Order consumes `RestaurantRegistered`, Schemathesis compatibility, problem+json from the gateway, event and API additions) | Following the SAD literally in each point | Retried edits apply once; Order and Notification stay consistent; errors are machine-checkable | Contracts exceed the SAD text until synced; gaps tracked as D1-01 to D1-05 |
+| ADR-17 | Iteration 1 runtime decisions: relay and consumers run in each service's web process through platform supervisors; at-least-once delivery with idempotent consumers and no ordering guarantee; failed messages are republished to the retry queue with publisher confirms, then acked | Separate relay and worker containers; relying on broker ordering; nack with dead-letter-based retry | One container per service keeps Compose simple at this scale; consumers that tolerate duplicates and reordering are the only safe option with retries and competing consumers; republish-then-ack cannot lose a retry | Relay and consumers share the web process lifecycle; consumers must upsert by `occurred_at`; a stuck outbox row blocks later rows of that service |
 
 The full text of each record, with context and consequences, is maintained in `docs/decisions.md`.
 
