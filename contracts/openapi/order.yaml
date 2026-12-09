@@ -340,7 +340,7 @@ components:
       name: Idempotency-Key
       in: header
       required: true
-      description: "`<channel>:<external_user_id>:<message_id>` of the chat message that caused the request, built by Conversation, because a channel's message IDs are unique only within one chat (SAD 6.3, 11.4). Unique per tenant."
+      description: "`<channel>:<external_user_id>:<message_id>` of the chat message that caused the request, built by Conversation, because a channel's message IDs are unique only within one chat (SAD 6.3, 11.4); when that is longer than 255 characters Conversation sends `sha256:<hex>` of it. Unique per tenant."
       schema:
         type: string
         minLength: 1

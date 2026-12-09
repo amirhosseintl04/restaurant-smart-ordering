@@ -76,7 +76,8 @@ paths:
         Conversation sends `<channel>:<external_user_id>:<message_id>` to Order as the
         `Idempotency-Key` (a channel's message IDs are unique only within one chat), so
         resending the same message never creates a second order or applies an edit twice
-        (SAD 6.3, 11.4).
+        (SAD 6.3, 11.4). Non-ASCII characters (and `%`) are percent-encoded; when the result is
+        longer than 255 characters, the key is `sha256:<hex>` of it instead.
 
         Business outcomes are answered with `200` and a Persian `reply`: an unavailable item
         or an ambiguous order becomes a clarification with quick replies (SAD 10.3), and an

@@ -253,7 +253,8 @@ guardrails or the technology stack needs a new ADR and the human's approval befo
     `POST /v1/chat/messages` answers 503 problem+json, and all business outcomes answer 200.
   - The `Idempotency-Key` towards Order is `<channel>:<external_user_id>:<message_id>`,
     built by Conversation, because a channel's message IDs are unique only within one chat;
-    Order keeps it unique per tenant (SAD 6.3, 11.4).
+    Order keeps it unique per tenant (SAD 6.3, 11.4). Approved 2026-12-09: when the key
+    (non-ASCII percent-encoded) exceeds 255 characters, Conversation sends `sha256:<hex>` of it.
   - An item edit keeps the snapshotted unit price of existing lines (SAD 6.4): a product new
     to the order is quoted for price and availability, a quantity increase on an existing
     line is checked for availability only, decreases and removals need no quote. The
