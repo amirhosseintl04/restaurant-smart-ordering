@@ -34,6 +34,10 @@ def embedding_dim() -> int:
 
 
 JSON_DOCUMENT = JSON().with_variant(postgresql.JSONB(), "postgresql")
+# None must be SQL NULL, not the JSON value null, so "no promotion" is queryable as IS NULL.
+NULLABLE_JSON_DOCUMENT = JSON(none_as_null=True).with_variant(
+    postgresql.JSONB(none_as_null=True), "postgresql"
+)
 
 
 def embedding_type(dim: int) -> JSON:
@@ -66,7 +70,7 @@ class MenuProjectionRow(Base):
     display_price: Mapped[int | None] = mapped_column(BigInteger)
     is_available: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # {"promotion_id": str, "discount": int, "valid_until": ISO-8601 UTC} or null
-    active_promotion: Mapped[dict[str, Any] | None] = mapped_column(JSON_DOCUMENT)
+    active_promotion: Mapped[dict[str, Any] | None] = mapped_column(NULLABLE_JSON_DOCUMENT)
     # [{"product_id": str, "priority": int}]
     complements: Mapped[list[dict[str, Any]]] = mapped_column(JSON_DOCUMENT, default=list)
     search_text: Mapped[str] = mapped_column(Text, default="")
