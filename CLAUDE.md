@@ -102,18 +102,16 @@ not try). Only key hashes are stored; JWT keys are files outside the repo (SAD 1
 
 | Role | Model / effort | Isolation | Does | Never |
 | --- | --- | --- | --- | --- |
-| Lead (main session) | Opus 5.5, medium | main checkout | Plans iterations, writes contracts, delegates, merges | Implements services itself |
-| `implementer` | Opus, medium | worktree | One service or task per invocation, unit tests, commits on `feat/*` | Touches other services, pushes |
-| `reviewer` | Opus, high (Fable for gate reviews) | worktree | Reviews against SAD and contracts, writes acceptance/contract tests, runs full suite | Reviews its own code, merges |
+| Lead (main session) | Sonnet 5.5 | main checkout | Plans iterations, writes contracts, delegates, merges | Implements services itself |
+| `implementer` | Sonnet, medium | worktree | One service or task per invocation, unit tests, commits on `feat/*` | Touches other services, pushes |
+| `reviewer` | Sonnet, high | worktree | Reviews against SAD and contracts, writes acceptance/contract tests, runs full suite | Reviews its own code, merges |
 | `docs-writer` | Sonnet, medium | worktree | `docs/`, READMEs, `CHANGELOG.md`, `docs/decisions.md` | Edits service, lib or contract code |
 
 Delegation rules:
 - One task ID per invocation; the brief names the SAD sections, contracts and acceptance criteria.
-- **AI-core tasks in Conversation (retrieval, extraction, suggestion engine, prompt work) are
-  delegated with `model: fable`, `effort: high`** passed on the Agent call, starting in
-  Iteration 2. Skeleton and plumbing work in Conversation uses the default implementer model.
-- **Reviews run on Opus, effort high, by default.** Gate reviews (contracts, and the
-  Conversation AI core) are delegated with `model: fable` passed explicitly on the Agent call.
+- **All agents run on Sonnet by default** (implementer medium, reviewer high, docs-writer
+  medium). A stronger model (e.g. Fable for a gate review or Conversation AI-core work) is used
+  only when the human asks for it explicitly; it is then passed as `model` on the Agent call.
 - Every agent ends with the report format: what changed, tests run and results, open issues.
 - Agents read `CLAUDE.md` and the SAD sections named in their brief before coding.
 
