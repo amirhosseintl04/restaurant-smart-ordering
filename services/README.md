@@ -15,8 +15,8 @@ services/<name>/
 │   ├── domain/               # entities, value objects, business rules (pure Python)
 │   └── infrastructure/       # database, broker, outbox, external clients (adapters)
 ├── tests/                    # pytest, no __init__.py
-├── alembic/                  # later: migrations for this service's own database
-└── Dockerfile                # later: one image per service
+├── alembic/                  # migrations for this service's own database (Alembic)
+└── Dockerfile                # one image per service (build context: repository root)
 ```
 
 The src layout is ADR-14: a package is importable only when installed in the workspace
