@@ -35,6 +35,9 @@ PRODUCER_TESTS = {
     "MenuItemAvailabilityChanged": "services/catalog/tests/test_events.py",
     "PromotionActivated": "services/catalog/tests/test_events.py",
     "PromotionExpired": "services/catalog/tests/test_events.py",
+    "SuggestionShown": "services/conversation/tests/test_suggestions_flow.py",
+    "SuggestionAccepted": "services/conversation/tests/test_suggestions_flow.py",
+    "SuggestionDeclined": "services/conversation/tests/test_suggestions_flow.py",
 }
 # Real consumer tests: the handler accepts the contract example once and ignores a replay.
 CONSUMER_TESTS = {

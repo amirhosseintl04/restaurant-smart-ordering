@@ -8,7 +8,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
 
-from conversation_service.api.schemas import ChatMessageRequest, ChatOrder, ChatResponse
+from conversation_service.api.schemas import (
+    ChatMessageRequest,
+    ChatOrder,
+    ChatResponse,
+    QuickReply,
+    Suggestion,
+)
 from conversation_service.application.ports import InboundMessage, OrderUnavailableError
 from conversation_service.application.use_cases import handle_message
 from platform_lib.app import tenant_id as current_tenant_id
@@ -64,13 +70,30 @@ async def post_chat_message(
         suggestion_id=body.suggestion_id,
     )
     try:
-        result = await handle_message(message, request.app.state.store, request.app.state.orders)
+        result = await handle_message(
+            message,
+            request.app.state.store,
+            request.app.state.orders,
+            request.app.state.suggestions,
+        )
     except OrderUnavailableError as exc:
         raise ProblemError(ProblemType.UPSTREAM_UNAVAILABLE, detail=str(exc)) from None
     return ChatResponse(
         session_id=result.session_id,
         reply=result.reply,
         order=ChatOrder.from_domain(result.order) if result.order else None,
-        suggestion=None,
-        quick_replies=[],
+        suggestion=(
+            Suggestion(
+                suggestion_id=offer.suggestion_id,
+                type=offer.type.value,
+                product_id=offer.product_id,
+            )
+            if (offer := result.suggestion)
+            else None
+        ),
+        quick_replies=(
+            [QuickReply(action_id=a, label=label) for a, label in offer.quick_replies]
+            if offer
+            else []
+        ),
     )

@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from conversation_service.infrastructure import suggestion_models  # noqa: F401  (registers table)
 from conversation_service.infrastructure.models import Base
 
 REPO_ROOT = Path(__file__).resolve().parents[3]

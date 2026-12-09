@@ -9,10 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from conversation_service.domain.chat import (
-    ACTION_NOT_AVAILABLE_REPLY,
     RejectionReason,
     clarification_reply,
 )
+from conversation_service.domain.suggestions import SUGGESTION_NOT_VALID_REPLY
 from conversation_service.infrastructure.models import MessageRow, SessionRow
 
 TENANT = "rest_42"
@@ -194,11 +194,13 @@ def test_order_client_timeout_is_three_seconds(client: TestClient) -> None:
     assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (3.0,) * 4
 
 
-def test_action_replies_not_available_yet(client: TestClient, fake_order) -> None:
+def test_action_with_unknown_suggestion_is_not_valid_anymore(
+    client: TestClient, fake_order
+) -> None:
     response = client.post(CHAT, json=ACTION, headers=HEADERS)
     assert response.status_code == 200
     body = response.json()
-    assert body["reply"] == ACTION_NOT_AVAILABLE_REPLY
+    assert body["reply"] == SUGGESTION_NOT_VALID_REPLY
     assert body["order"] is None
     assert body["suggestion"] is None
     assert body["quick_replies"] == []

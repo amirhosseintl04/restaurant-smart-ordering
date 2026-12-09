@@ -103,3 +103,60 @@ class HttpOrderGateway:
         # 400 and anything else undocumented is a bug on this side: a 500 internal-error.
         logger.error("order_call_unexpected_status", status=status, problem=_problem_slug(response))
         raise RuntimeError(f"unexpected status {status} from Order")
+
+    async def _call(
+        self,
+        method: str,
+        path: str,
+        *,
+        tenant_id: str,
+        idempotency_key: str | None = None,
+        json_body: dict[str, Any] | None = None,
+    ) -> PlacedOrder | OrderRejected:
+        """GET or PATCH an existing order with the failure mapping of SAD 6.3."""
+        headers = propagation_headers(tenant_id=tenant_id)
+        if idempotency_key:
+            headers[IDEMPOTENCY_KEY_HEADER] = idempotency_key
+        try:
+            response = await self._client.request(method, path, headers=headers, json=json_body)
+        except httpx.TimeoutException as exc:
+            logger.warning("order_call_timeout", error=type(exc).__name__)
+            raise OrderUnavailableError("Order did not answer in time.") from exc
+        except httpx.TransportError as exc:
+            logger.warning("order_call_failed", error=type(exc).__name__)
+            raise OrderUnavailableError("Order is unreachable.") from exc
+
+        status = response.status_code
+        slug = _problem_slug(response)
+        if status == 200:
+            try:
+                return parse_order(response.json())
+            except (ValueError, KeyError, TypeError) as exc:
+                logger.error("order_response_invalid", status=status)
+                raise OrderUnavailableError("Order answered with an invalid body.") from exc
+        if status == 409 and slug == "order-not-editable":
+            return OrderRejected(reason=RejectionReason.ORDER_NOT_EDITABLE)
+        if status == 404:
+            return OrderRejected(reason=RejectionReason.ORDER_NOT_EDITABLE)
+        if status in REJECTIONS:
+            logger.info("order_edit_rejected", status=status, problem=slug)
+            return OrderRejected(reason=REJECTIONS[status])
+        if status >= 500:
+            logger.warning("order_call_failed", status=status, problem=slug)
+            raise OrderUnavailableError("Order is unavailable.")
+        logger.error("order_call_unexpected_status", status=status, problem=slug)
+        raise RuntimeError(f"unexpected status {status} from Order")
+
+    async def get_order(self, *, tenant_id: str, order_id: str) -> PlacedOrder | OrderRejected:
+        return await self._call("GET", f"{CREATE_ORDER_PATH}/{order_id}", tenant_id=tenant_id)
+
+    async def add_item(
+        self, *, tenant_id: str, order_id: str, product_id: str, qty: int, idempotency_key: str
+    ) -> PlacedOrder | OrderRejected:
+        return await self._call(
+            "PATCH",
+            f"{CREATE_ORDER_PATH}/{order_id}/items",
+            tenant_id=tenant_id,
+            idempotency_key=idempotency_key,
+            json_body={"changes": [{"op": "add", "product_id": product_id, "qty": qty}]},
+        )

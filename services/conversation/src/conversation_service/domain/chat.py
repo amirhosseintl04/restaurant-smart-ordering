@@ -51,6 +51,7 @@ class RejectionReason(StrEnum):
     ITEM_UNAVAILABLE = "item-unavailable"
     INVALID_ORDER = "invalid-order"
     RESTAURANT_SUSPENDED = "restaurant-suspended"
+    ORDER_NOT_EDITABLE = "order-not-editable"
 
 
 # The skeleton's fixed fake order (backlog I1-09): two chicken burgers and one family soda.
@@ -73,13 +74,18 @@ def _header_safe(part: str) -> str:
     return quote(part, safe=HEADER_SAFE_CHARS, errors="surrogatepass")
 
 
-def idempotency_key(channel: str, external_user_id: str, message_id: str) -> str:
+def idempotency_key(
+    channel: str, external_user_id: str, message_id: str, action: str | None = None
+) -> str:
     """`<channel>:<external_user_id>:<message_id>`; message IDs are unique per chat (ADR-16).
 
-    When the encoded key exceeds Order's 255-character limit, the key is `sha256:` plus the
-    lowercase hex SHA-256 of the full encoded string, so a resend still yields the same key.
+    A button action appends `:<action_id>`. When the encoded key exceeds Order's 255-character
+    limit, the key is `sha256:` plus the lowercase hex SHA-256 of the full encoded string, so a
+    resend still yields the same key.
     """
     key = f"{channel}:{_header_safe(external_user_id)}:{_header_safe(message_id)}"
+    if action:
+        key = f"{key}:{action}"
     if len(key) <= IDEMPOTENCY_KEY_MAX_LENGTH:
         return key
     return HASHED_KEY_PREFIX + hashlib.sha256(key.encode("utf-8")).hexdigest()
@@ -111,6 +117,9 @@ CLARIFICATION_REPLIES: dict[RejectionReason, str] = {
     ),
     RejectionReason.RESTAURANT_SUSPENDED: (
         "رستوران فعلاً سفارش نمی‌گیره. لطفاً کمی بعد دوباره امتحان کن."
+    ),
+    RejectionReason.ORDER_NOT_EDITABLE: (
+        "سفارشت دیگه قابل تغییر نیست، برای همین نمی‌تونم چیزی بهش اضافه کنم."
     ),
 }
 
