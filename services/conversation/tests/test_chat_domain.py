@@ -37,6 +37,31 @@ def test_idempotency_key_is_header_safe_and_stable() -> None:
     assert idempotency_key("bale", "کاربر 1", "m%1\ud800") == key
 
 
+def test_idempotency_key_of_exactly_255_characters_is_unchanged() -> None:
+    key = idempotency_key("bale", "98123456", "m" * 241)
+    assert len(key) == 255
+    assert key == "bale:98123456:" + "m" * 241
+
+
+def test_over_long_idempotency_key_is_hashed() -> None:
+    key = idempotency_key("bale", "98123456", "m" * 250)
+    assert key == "sha256:e5a26bbfe2100a14030704bdd524ee19a10bef7277c30a3c3d2d6d75a58923a7"
+    assert len(key) == 71 <= 255
+    assert idempotency_key("bale", "98123456", "m" * 250) == key
+
+
+def test_hash_covers_the_percent_encoded_key() -> None:
+    # 41 Persian letters encode to 246 characters, so the full key is 260 characters long.
+    key = idempotency_key("bale", "98123456", "س" * 41)
+    assert key == "sha256:c543edcb10794be93acd846ef6954da4be63aa5cfd11c2908b8ae84f90748790"
+    assert key.isascii() and len(key) <= 255
+    assert idempotency_key("bale", "98123456", "س" * 40) == "bale:98123456:" + "%D8%B3" * 40
+
+
+def test_over_long_keys_of_different_messages_differ() -> None:
+    assert idempotency_key("bale", "1", "m" * 300) != idempotency_key("bale", "1", "m" * 301)
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [(0, "۰"), (2, "۲"), (40000, "۴۰٬۰۰۰"), (410000, "۴۱۰٬۰۰۰"), (1234567, "۱٬۲۳۴٬۵۶۷")],
