@@ -18,7 +18,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
-from sqlalchemy import pool, select
+from sqlalchemy import event, pool, select
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 from order_service.api.app import OrderSettings, build_app
@@ -83,6 +83,14 @@ def database_url(tmp_path: Path) -> str:
 def engine(database_url: str) -> Iterator[AsyncEngine]:
     # NullPool: the test reads on its own event loop, the TestClient serves on another.
     engine = create_async_engine(database_url, poolclass=pool.NullPool)
+
+    # Enforce foreign keys like PostgreSQL does (SQLite ignores them by default).
+    @event.listens_for(engine.sync_engine, "connect")
+    def _foreign_keys(dbapi_connection, _record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
     yield engine
     asyncio.run(engine.dispose())
 

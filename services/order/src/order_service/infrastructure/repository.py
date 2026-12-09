@@ -105,6 +105,9 @@ class SqlOrderStore:
                 updated_at=order.updated_at,
             )
         )
+        # No ORM relationships, so the unit of work does not order the inserts: write the
+        # parent row first, or PostgreSQL rejects the child rows' foreign keys.
+        await self._session.flush()
         self._add_items(tenant_id, order.order_id, order.lines)
         self._session.add(
             OrderStatusHistoryRow(
