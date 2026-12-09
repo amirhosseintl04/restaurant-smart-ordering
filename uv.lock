@@ -295,6 +295,7 @@ version = "0.1.0"
 source = { editable = "services/conversation" }
 dependencies = [
     { name = "alembic" },
+    { name = "httpx" },
     { name = "platform-lib" },
     { name = "uvicorn" },
 ]
@@ -312,6 +313,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.14" },
+    { name = "httpx", specifier = ">=0.28.1" },
     { name = "platform-lib", editable = "libs/platform" },
     { name = "uvicorn", specifier = ">=0.32" },
 ]

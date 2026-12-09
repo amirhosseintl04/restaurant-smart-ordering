@@ -407,6 +407,8 @@ def test_only_conversation_receives_llm_configuration(services: dict) -> None:
         "LLM_MODEL",
         "EMBEDDING_MODEL",
         "LLM_TIMEOUT_SECONDS",
+        "LLM_PROVIDER",
+        "EMBEDDING_DIM",
     }
     for service in sorted(APPLICATION):
         present = {
