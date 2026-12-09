@@ -95,9 +95,9 @@ A publishing service (Identity, Restaurant, Catalog, Conversation, Order):
 
 ```python
 settings = get_settings()
-engine = create_engine(settings)                 # API pool
+engine = create_engine(settings)  # API pool
 broker = BrokerConnection(settings.rabbitmq_url)
-relay = relay_supervisor(settings)               # opens its own one-connection engine
+relay = relay_supervisor(settings)  # opens its own one-connection engine
 
 
 @asynccontextmanager
