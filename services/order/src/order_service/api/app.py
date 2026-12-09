@@ -77,7 +77,10 @@ def build_app(
     if quoter is None:
         if not settings.catalog_base_url:
             raise ValueError("CATALOG_BASE_URL is not set")
-        catalog_client = internal_client(settings.catalog_base_url, CATALOG_TIMEOUT_S)
+        # Internal network only (SAD 12.2): never route through a proxy from the environment.
+        catalog_client = internal_client(
+            settings.catalog_base_url, CATALOG_TIMEOUT_S, trust_env=False
+        )
         quoter = HttpPriceQuoter(catalog_client)
 
     sessions = session_factory(engine)
