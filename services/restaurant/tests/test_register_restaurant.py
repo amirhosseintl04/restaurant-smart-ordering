@@ -1,19 +1,17 @@
 """Registration use case writes the restaurant and `RestaurantRegistered` atomically (SAD 6.3).
 
 The outbox payload is validated against `contracts/events/RestaurantRegistered.schema.json`
-with a small standard-library validator covering the keywords those schemas use, because the
-workspace ships no JSON Schema library.
+with `jsonschema` (backlog F1-32).
 """
 
 import asyncio
 import json
-import re
-import uuid
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
+from jsonschema import Draft202012Validator, FormatChecker
+from referencing import Registry, Resource
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -26,85 +24,32 @@ from restaurant_service.infrastructure.models import Base, Outbox, RestaurantRow
 EVENTS_DIR = Path(__file__).resolve().parents[3] / "contracts" / "events"
 
 
-# Minimal JSON Schema (2020-12) validator -----------------------------------------------------
+# JSON Schema validation (jsonschema, backlog F1-32) --------------------------------------------
 
 
-def _load(name: str) -> dict[str, Any]:
-    return json.loads((EVENTS_DIR / name).read_text(encoding="utf-8"))
-
-
-def _resolve(ref: str, current: str) -> tuple[dict[str, Any], str]:
-    file_part, _, fragment = ref.partition("#")
-    file_name = file_part or current
-    node: Any = _load(file_name)
-    for part in filter(None, fragment.split("/")):
-        node = node[part]
-    return node, file_name
-
-
-TYPES = {
-    "object": dict,
-    "string": str,
-    "integer": int,
-    "array": list,
-    "boolean": bool,
-}
-
-
-def validate(instance: Any, schema: dict[str, Any], current: str, path: str = "$") -> list[str]:
-    errors: list[str] = []
-    if "$ref" in schema:
-        target, file_name = _resolve(schema["$ref"], current)
-        errors += validate(instance, target, file_name, path)
-    for sub in schema.get("allOf", []):
-        errors += validate(instance, sub, current, path)
-    expected = schema.get("type")
-    if expected is not None:
-        python_type = TYPES[expected]
-        is_bool = isinstance(instance, bool)
-        if not isinstance(instance, python_type) or (expected == "integer" and is_bool):
-            return [*errors, f"{path}: expected {expected}"]
-    if "const" in schema and instance != schema["const"]:
-        errors.append(f"{path}: expected const {schema['const']!r}")
-    if "enum" in schema and instance not in schema["enum"]:
-        errors.append(f"{path}: not in enum")
-    if isinstance(instance, str):
-        if "pattern" in schema and not re.search(schema["pattern"], instance):
-            errors.append(f"{path}: does not match {schema['pattern']}")
-        if len(instance) < schema.get("minLength", 0):
-            errors.append(f"{path}: too short")
-        if "maxLength" in schema and len(instance) > schema["maxLength"]:
-            errors.append(f"{path}: too long")
-        if schema.get("format") == "uuid":
-            uuid.UUID(instance)
-        if schema.get("format") == "date-time":
-            datetime.fromisoformat(instance)
-    if isinstance(instance, int) and "minimum" in schema and instance < schema["minimum"]:
-        errors.append(f"{path}: below minimum")
-    if isinstance(instance, dict):
-        properties = schema.get("properties", {})
-        for key in schema.get("required", []):
-            if key not in instance:
-                errors.append(f"{path}: missing {key}")
-        for key, value in instance.items():
-            if key in properties:
-                errors += validate(value, properties[key], current, f"{path}.{key}")
-        if schema.get("additionalProperties") is False:
-            errors += [f"{path}: unexpected {key}" for key in instance if key not in properties]
-    return errors
+def _validator(schema_name: str) -> Draft202012Validator:
+    registry = Registry().with_resources(
+        (path.name, Resource.from_contents(json.loads(path.read_text(encoding="utf-8"))))
+        for path in EVENTS_DIR.glob("*.schema.json")
+    )
+    schema = json.loads((EVENTS_DIR / schema_name).read_text(encoding="utf-8"))
+    return Draft202012Validator(schema, registry=registry, format_checker=FormatChecker())
 
 
 def validate_event(instance: dict[str, Any], schema_name: str) -> list[str]:
-    return validate(instance, _load(schema_name), schema_name)
+    return [
+        f"{error.json_path}: {error.message}"
+        for error in _validator(schema_name).iter_errors(instance)
+    ]
 
 
 def test_validator_rejects_a_broken_envelope() -> None:
     broken = {"event_type": "RestaurantRegistered", "data": {"name": ""}, "extra": 1}
     errors = validate_event(broken, "RestaurantRegistered.schema.json")
-    assert any("missing event_id" in e for e in errors)
-    assert any("unexpected extra" in e for e in errors)
-    assert any("missing restaurant_id" in e for e in errors)
-    assert any("$.data.name: too short" in e for e in errors)
+    assert any("'event_id' is a required property" in e for e in errors)
+    assert any("'extra' was unexpected" in e for e in errors)
+    assert any("'restaurant_id' is a required property" in e for e in errors)
+    assert any(e.startswith("$.data.name:") for e in errors)
 
 
 # Use case --------------------------------------------------------------------------------------
