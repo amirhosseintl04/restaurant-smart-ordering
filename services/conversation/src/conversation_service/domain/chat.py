@@ -7,7 +7,9 @@ Customer-facing strings are Persian (CLAUDE.md language rule).
 
 from dataclasses import dataclass
 from enum import StrEnum
+from urllib.parse import quote
 
+HEADER_SAFE_CHARS = "".join(chr(c) for c in range(0x21, 0x7F) if chr(c) != "%")
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 PERSIAN_THOUSANDS_SEPARATOR = "٬"
 
@@ -59,9 +61,17 @@ def customer_ref(channel: str, external_user_id: str) -> str:
     return f"{channel}:{external_user_id}"
 
 
+def _header_safe(part: str) -> str:
+    # The key travels as an HTTP header, which carries printable ASCII only. Any other
+    # character (and `%` itself) is percent-encoded as UTF-8, so a typical ID such as
+    # `bale-msg-55120` is unchanged and a resend always yields the same key. A lone surrogate
+    # (valid in JSON) is encoded too instead of failing.
+    return quote(part, safe=HEADER_SAFE_CHARS, errors="surrogatepass")
+
+
 def idempotency_key(channel: str, external_user_id: str, message_id: str) -> str:
     """`<channel>:<external_user_id>:<message_id>`; message IDs are unique per chat (ADR-16)."""
-    return f"{channel}:{external_user_id}:{message_id}"
+    return f"{channel}:{_header_safe(external_user_id)}:{_header_safe(message_id)}"
 
 
 def persian_number(value: int) -> str:
