@@ -18,8 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from conversation_service.api.routes import router
 from conversation_service.api.settings import ConversationSettings, get_conversation_settings
+from conversation_service.application.suggestions import MenuReader, SuggestionService
 from conversation_service.infrastructure.order_client import ORDER_TIMEOUT_S, HttpOrderGateway
 from conversation_service.infrastructure.repository import IdFactory, SqlConversationStore, new_id
+from conversation_service.infrastructure.suggestion_repository import SqlSuggestionStore
 from platform_lib.app import create_app
 from platform_lib.background import (
     BackgroundComponent,
@@ -39,6 +41,7 @@ def build_app(
     id_factory: IdFactory = new_id,
     connect_broker: bool = True,
     relay: BackgroundComponent | None = None,
+    menu_reader: MenuReader | None = None,
     configure_logs: bool = True,
 ) -> FastAPI:
     settings = settings or get_conversation_settings()
@@ -72,6 +75,11 @@ def build_app(
     app.state.engine = engine
     app.state.store = SqlConversationStore(session_factory(engine), id_factory)
     app.state.orders = HttpOrderGateway(order_client)
+    # Without a `MenuReader` the post-order suggestion step is skipped (SAD 9.4); the pipeline
+    # task wires the SQL reader of the menu projection.
+    app.state.suggestions = SuggestionService(
+        SqlSuggestionStore(session_factory(engine)), app.state.orders, id_factory, menu_reader
+    )
     app.state.broker = broker
     app.state.relay = relay
     app.include_router(router)

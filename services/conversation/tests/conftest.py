@@ -20,13 +20,19 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from conversation_service.api.app import build_app
 from conversation_service.api.settings import ConversationSettings
+from conversation_service.application.suggestions import MenuReader
 
 SERVICE_DIR = Path(__file__).resolve().parents[1]
 TENANT = "rest_42"
 ORDER_BASE_URL = "http://order-svc:8000"
 
-NAMES = {"p_12": "همبرگر مرغ", "p_31": "نوشابه خانواده"}
-PRICES = {"p_12": 185000, "p_31": 40000}
+NAMES = {
+    "p_12": "همبرگر مرغ",
+    "p_31": "نوشابه خانواده",
+    "p_44": "سیب‌زمینی سرخ‌کرده",
+    "p_50": "دوغ",
+}
+PRICES = {"p_12": 185000, "p_31": 40000, "p_44": 50000, "p_50": 25000}
 
 
 def alembic_config(database_url: str) -> Config:
@@ -56,11 +62,17 @@ class FakeOrder:
         self.requests: list[httpx.Request] = []
         self.orders: dict[str, dict] = {}
         self.respond: Callable[[httpx.Request], httpx.Response] | None = None
+        self.patched: dict[str, dict] = {}
+        self.unavailable: set[str] = set()
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if self.respond is not None:
             return self.respond(request)
+        if request.method == "GET":
+            return self._get(request)
+        if request.method == "PATCH":
+            return self._patch(request)
         key = request.headers["Idempotency-Key"]
         if key in self.orders:
             return httpx.Response(200, json=self.orders[key])
@@ -88,13 +100,59 @@ class FakeOrder:
         self.orders[key] = order
         return httpx.Response(201, json=order)
 
+    def _find(self, request: httpx.Request) -> dict | None:
+        order_id = request.url.path.split("/")[3]
+        return next((o for o in self.orders.values() if o["order_id"] == order_id), None)
+
+    def _get(self, request: httpx.Request) -> httpx.Response:
+        order = self._find(request)
+        if order is None:
+            return httpx.Response(404, json={"type": "https://x/problems/not-found"})
+        return httpx.Response(200, json=order)
+
+    def _patch(self, request: httpx.Request) -> httpx.Response:
+        """`add` changes only, like the suggestion accept; replays the same key."""
+        key = "PATCH:" + request.headers["Idempotency-Key"]
+        if key in self.patched:
+            return httpx.Response(200, json=self.patched[key])
+        order = self._find(request)
+        if order is None:
+            return httpx.Response(404, json={"type": "https://x/problems/not-found"})
+        if order["status"] != "CREATED":
+            return httpx.Response(
+                409, json={"type": "https://x/problems/order-not-editable", "status": 409}
+            )
+        for change in json.loads(request.content)["changes"]:
+            product_id = change["product_id"]
+            if product_id in self.unavailable:
+                return httpx.Response(
+                    409, json={"type": "https://x/problems/item-unavailable", "status": 409}
+                )
+            line = next((i for i in order["items"] if i["product_id"] == product_id), None)
+            if line:
+                line["qty"] += change["qty"]
+            else:
+                order["items"].append(
+                    {
+                        "product_id": product_id,
+                        "name": NAMES[product_id],
+                        "qty": change["qty"],
+                        "unit_price": PRICES[product_id],
+                    }
+                )
+        order["total"] = sum(i["qty"] * i["unit_price"] for i in order["items"])
+        self.patched[key] = json.loads(json.dumps(order))
+        return httpx.Response(200, json=order)
+
 
 @pytest.fixture
 def fake_order() -> FakeOrder:
     return FakeOrder()
 
 
-def make_client(engine: AsyncEngine, fake_order: FakeOrder) -> TestClient:
+def make_client(
+    engine: AsyncEngine, fake_order: FakeOrder, menu_reader: MenuReader | None = None
+) -> TestClient:
     settings = ConversationSettings(
         service_name="conversation-service",
         database_url="sqlite://",
@@ -104,6 +162,7 @@ def make_client(engine: AsyncEngine, fake_order: FakeOrder) -> TestClient:
         settings,
         engine=engine,
         order_transport=httpx.MockTransport(fake_order),
+        menu_reader=menu_reader,
         connect_broker=False,
         configure_logs=False,
     )
