@@ -18,16 +18,31 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from conversation_service.api.routes import router
 from conversation_service.api.settings import ConversationSettings, get_conversation_settings
+from conversation_service.application.llm_ports import EmbeddingProvider
+from conversation_service.infrastructure.catalog_client import (
+    HttpCatalogSnapshot,
+    build_catalog_client,
+)
+from conversation_service.infrastructure.llm.factory import build_embedding_provider
+from conversation_service.infrastructure.models import ProcessedEvent
 from conversation_service.infrastructure.order_client import ORDER_TIMEOUT_S, HttpOrderGateway
+from conversation_service.infrastructure.projection_consumer import (
+    RebuildOnStart,
+    projection_event_handlers,
+)
+from conversation_service.infrastructure.projection_repository import sql_unit_of_work
 from conversation_service.infrastructure.repository import IdFactory, SqlConversationStore, new_id
 from platform_lib.app import create_app
 from platform_lib.background import (
     BackgroundComponent,
     BrokerConnection,
+    ConsumerRunner,
     background_lifespan,
+    consumer_supervisor,
     relay_supervisor,
 )
-from platform_lib.db import create_engine, database_check, session_factory
+from platform_lib.consumer import run_consumer
+from platform_lib.db import create_engine, create_worker_engine, database_check, session_factory
 from platform_lib.http_client import internal_client
 
 
@@ -40,13 +55,45 @@ def build_app(
     connect_broker: bool = True,
     relay: BackgroundComponent | None = None,
     configure_logs: bool = True,
+    embedder: EmbeddingProvider | None = None,
+    catalog_transport: httpx.AsyncBaseTransport | None = None,
+    consumer_engine: AsyncEngine | None = None,
+    run_consumer_task: bool = True,
+    runner: ConsumerRunner = run_consumer,
 ) -> FastAPI:
     settings = settings or get_conversation_settings()
     owns_engine = engine is None
     engine = engine or create_engine(settings)
     broker = BrokerConnection(settings.rabbitmq_url)
     relay = relay or relay_supervisor(settings)
-    components: tuple[BackgroundComponent, ...] = (broker, relay) if connect_broker else ()
+    embedder = embedder or build_embedding_provider(settings)
+    owned_engines: list[AsyncEngine] = [engine] if owns_engine else []
+    components: list[BackgroundComponent] = [broker, relay] if connect_broker else []
+    if run_consumer_task and (consumer_engine is not None or settings.rabbitmq_url):
+        # Catalog events fill the menu projection (SAD 6.3, 8.3); one message at a time.
+        if consumer_engine is None:
+            consumer_engine = create_worker_engine(settings)
+            owned_engines.append(consumer_engine)
+        components.append(
+            consumer_supervisor(
+                settings,
+                session_factory(consumer_engine),
+                ProcessedEvent,
+                projection_event_handlers(embedder),
+                runner=runner,
+            )
+        )
+    catalog_client = build_catalog_client(settings.catalog_base_url, catalog_transport)
+    if settings.conversation_rebuild_on_start:
+        # Background, so readiness never waits for Catalog or the embedding provider.
+        components.append(
+            RebuildOnStart(
+                settings.rebuild_tenants,
+                HttpCatalogSnapshot(catalog_client),
+                sql_unit_of_work(session_factory(engine)),
+                embedder,
+            )
+        )
     order_client = internal_client(
         settings.order_base_url, ORDER_TIMEOUT_S, transport=order_transport
     )
@@ -54,10 +101,11 @@ def build_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         try:
-            async with background_lifespan(*components, dispose=[engine] if owns_engine else []):
+            async with background_lifespan(*components, dispose=owned_engines):
                 yield
         finally:
             await order_client.aclose()
+            await catalog_client.aclose()
 
     app = create_app(
         settings,

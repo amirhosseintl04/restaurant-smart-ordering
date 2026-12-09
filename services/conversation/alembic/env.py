@@ -12,6 +12,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from conversation_service.infrastructure import projection_models  # noqa: F401  (registers tables)
 from conversation_service.infrastructure.models import Base
 from platform_lib.db import async_database_url
 
