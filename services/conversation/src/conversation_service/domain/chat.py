@@ -5,11 +5,15 @@ amount shown to the customer comes from Order's response (SAD 9.5, ADR-07), neve
 Customer-facing strings are Persian (CLAUDE.md language rule).
 """
 
+import hashlib
 from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import quote
 
 HEADER_SAFE_CHARS = "".join(chr(c) for c in range(0x21, 0x7F) if chr(c) != "%")
+# Order accepts `Idempotency-Key` of at most 255 characters (order.yaml).
+IDEMPOTENCY_KEY_MAX_LENGTH = 255
+HASHED_KEY_PREFIX = "sha256:"
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 PERSIAN_THOUSANDS_SEPARATOR = "٬"
 
@@ -70,8 +74,15 @@ def _header_safe(part: str) -> str:
 
 
 def idempotency_key(channel: str, external_user_id: str, message_id: str) -> str:
-    """`<channel>:<external_user_id>:<message_id>`; message IDs are unique per chat (ADR-16)."""
-    return f"{channel}:{_header_safe(external_user_id)}:{_header_safe(message_id)}"
+    """`<channel>:<external_user_id>:<message_id>`; message IDs are unique per chat (ADR-16).
+
+    When the encoded key exceeds Order's 255-character limit, the key is `sha256:` plus the
+    lowercase hex SHA-256 of the full encoded string, so a resend still yields the same key.
+    """
+    key = f"{channel}:{_header_safe(external_user_id)}:{_header_safe(message_id)}"
+    if len(key) <= IDEMPOTENCY_KEY_MAX_LENGTH:
+        return key
+    return HASHED_KEY_PREFIX + hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 def persian_number(value: int) -> str:
