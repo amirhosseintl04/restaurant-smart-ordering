@@ -71,7 +71,9 @@ class SqlMenuReader:
         promotions: dict[str, list[Promotion]] = defaultdict(list)
         promotion_rows = await self._session.scalars(
             select(PromotionRow).where(
-                PromotionRow.tenant_id == tenant_id, PromotionRow.product_id.in_(ids)
+                PromotionRow.tenant_id == tenant_id,
+                PromotionRow.product_id.in_(ids),
+                PromotionRow.expired_at.is_(None),
             )
         )
         for promotion in promotion_rows:
