@@ -2,15 +2,14 @@
 
 Checks that the set of operations (method + path) is equal and that every response status
 declared in the contract is declared by the app. Full schema compatibility is verified by
-Schemathesis (ADR-16, backlog I1-16). No YAML parser is a dependency of this service, so the
-contract's `paths` block is read with a small indentation-based scanner; the contract file
-uses the fixed two-space layout this relies on.
+Schemathesis (`tests/contract/test_schemathesis_identity.py`). The contract is read with
+PyYAML (backlog F1-32).
 """
 
-import re
 from pathlib import Path
 
 import pytest
+import yaml
 from fastapi import FastAPI
 
 CONTRACT = Path(__file__).resolve().parents[3] / "contracts" / "openapi" / "identity.yaml"
@@ -20,31 +19,13 @@ Operations = dict[tuple[str, str], set[str]]
 
 
 def contract_operations(text: str) -> Operations:
-    operations: Operations = {}
-    in_paths = in_responses = False
-    current: tuple[str, str] | None = None
-    path = ""
-    for line in text.splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip(" "))
-        if indent == 0:
-            in_paths = line.rstrip() == "paths:"
-            continue
-        if not in_paths:
-            continue
-        if indent == 2 and (match := re.fullmatch(r"\s{2}(/\S*):\s*", line)):
-            path, current = match.group(1), None
-        elif indent == 4 and (match := re.fullmatch(rf"\s{{4}}({'|'.join(METHODS)}):\s*", line)):
-            current = (match.group(1).upper(), path)
-            operations[current] = set()
-            in_responses = False
-        elif indent == 6:
-            in_responses = line.strip() == "responses:"
-        elif indent == 8 and in_responses and current is not None:
-            if match := re.match(r'\s{8}"?(\d{3}|default)"?:', line):
-                operations[current].add(match.group(1))
-    return operations
+    paths = yaml.safe_load(text)["paths"]
+    return {
+        (method.upper(), path): {str(status) for status in operation["responses"]}
+        for path, item in paths.items()
+        for method, operation in item.items()
+        if method in METHODS
+    }
 
 
 def app_operations(app: FastAPI) -> Operations:
@@ -63,7 +44,7 @@ def contract() -> Operations:
     return operations
 
 
-def test_scanner_reads_the_contract(contract: Operations) -> None:
+def test_reader_reads_the_contract(contract: Operations) -> None:
     assert contract[("GET", "/internal/customers/by-channel")] == {
         "200",
         "400",

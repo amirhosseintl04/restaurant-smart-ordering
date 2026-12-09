@@ -1,12 +1,12 @@
 """The app exposes exactly the operations of `contracts/openapi/restaurant.yaml` (SAD 7.4, 11.1).
 
-The YAML is read with a line scanner (paths at two spaces, methods at four, `operationId` at
-six under `paths:`) because the workspace ships no YAML parser. Schemathesis runs against the
-live service in the reviewer's contract tests (ADR-16).
+The YAML is read with PyYAML (backlog F1-32). Schemathesis runs against the app in
+`tests/contract/test_schemathesis_restaurant.py` (ADR-16).
 """
 
-import re
 from pathlib import Path
+
+import yaml
 
 from platform_lib.db import create_engine
 from platform_lib.settings import ServiceSettings
@@ -17,22 +17,13 @@ METHODS = {"get", "put", "post", "delete", "patch", "head", "options", "trace"}
 
 
 def contract_operations() -> set[tuple[str, str, str]]:
-    operations: set[tuple[str, str, str]] = set()
-    in_paths = False
-    path = method = None
-    for line in CONTRACT.read_text(encoding="utf-8").splitlines():
-        if re.match(r"^\S", line):
-            in_paths = line.rstrip() == "paths:"
-            continue
-        if not in_paths:
-            continue
-        if m := re.match(r"^  (/\S*):\s*$", line):
-            path, method = m.group(1), None
-        elif (m := re.match(r"^    ([a-z]+):\s*$", line)) and m.group(1) in METHODS:
-            method = m.group(1)
-        elif (m := re.match(r"^      operationId:\s*(\S+)\s*$", line)) and path and method:
-            operations.add((method, path, m.group(1)))
-    return operations
+    paths = yaml.safe_load(CONTRACT.read_text(encoding="utf-8"))["paths"]
+    return {
+        (method, path, operation["operationId"])
+        for path, item in paths.items()
+        for method, operation in item.items()
+        if method in METHODS
+    }
 
 
 def app_operations() -> set[tuple[str, str, str]]:
@@ -49,7 +40,7 @@ def app_operations() -> set[tuple[str, str, str]]:
     }
 
 
-def test_contract_scanner_finds_the_health_operations() -> None:
+def test_contract_reader_finds_the_health_operations() -> None:
     assert contract_operations() == {
         ("get", "/health/live", "health_live"),
         ("get", "/health/ready", "health_ready"),
