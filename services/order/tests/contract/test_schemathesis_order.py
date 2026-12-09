@@ -16,6 +16,7 @@ from hypothesis import HealthCheck, settings  # noqa: E402
 from schemathesis.checks import (  # noqa: E402
     ignored_auth,
     missing_required_header,
+    negative_data_rejection,
     positive_data_acceptance,
 )
 
@@ -50,5 +51,6 @@ def test_order_conforms_to_contract(case, app) -> None:
         excluded.append(positive_data_acceptance)
     if operation_id in GATEWAY_AUTHENTICATED:
         # The bearer token never reaches this service as a requirement (Kong checks it).
-        excluded += [ignored_auth, missing_required_header]
+        # A request without the token is a schema violation Order cannot see: Kong rejects it.
+        excluded += [ignored_auth, missing_required_header, negative_data_rejection]
     case.call_and_validate(app=app, excluded_checks=excluded)

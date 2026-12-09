@@ -149,6 +149,8 @@ services:
       <<: *service-env
       SERVICE_NAME: catalog-service
       DATABASE_URL: ${CATALOG_DB_URL:?set CATALOG_DB_URL}
+      CATALOG_PUBLISH_ON_START: ${CATALOG_PUBLISH_ON_START:-false}
+      CATALOG_PROMOTION_EXPIRY_INTERVAL: ${CATALOG_PROMOTION_EXPIRY_INTERVAL:-60}
 
   conversation-svc:
     <<: *service
