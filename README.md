@@ -45,7 +45,57 @@ docs/            SAD, ADR log, backlog
 .claude/         agent definitions, hooks and project settings for the AI workflow
 ```
 
-Service and infrastructure folders are created in Iteration 1 (see the backlog).
+## Current state (after Iteration 1)
+
+The architecture skeleton runs end to end. One fake order flows through the whole stack:
+
+```text
+POST /v1/chat/messages (Kong, API key)
+  -> Conversation (stub) -> Order -> Catalog price quote
+  -> outbox -> RabbitMQ (domain.events) -> Notification (`would_notify` log) and Analytics (counters)
+```
+
+All seven services, Kong, PostgreSQL and RabbitMQ start in Docker Compose with health checks,
+and the same `correlation_id` appears in every service log for the request (SAD 10.1, 13.2).
+Per-service details are in each `services/<name>/README.md`; the contracts are in
+[`contracts/`](contracts/) and the decisions of the iteration in
+[ADR-14 to ADR-17](docs/decisions.md).
+
+### Start the stack
+
+```bash
+cp .env.example .env     # placeholders only; see deploy/README.md for what to change
+docker compose --env-file .env -f deploy/docker-compose.yml --profile services up -d --build
+```
+
+Without `--profile services` only the infrastructure starts. See [`deploy/README.md`](deploy/README.md).
+
+### End-to-end test
+
+```bash
+uv run pytest tests/e2e      # needs Docker; builds eight images on the first run
+```
+
+It starts a throwaway Compose project, sends the fake order through Kong and checks Order,
+Notification, Analytics and the `correlation_id` in the logs. It is not part of the default
+`uv run pytest`; see [`tests/e2e/README.md`](tests/e2e/README.md).
+
+### Continuous integration
+
+One path-filtered GitHub Actions pipeline per workspace member, plus a `contracts` workflow and
+a light structure check; each job installs only its own member (ADR-15, workflows in
+[`.github/workflows/`](.github/workflows/)).
+
+### Known limitations after Iteration 1
+
+- A never-seen tenant counts as active in Order, because no registration flow exists yet.
+- The Catalog demo seed (`rest_42`) is applied in every environment, not only development (F1-31).
+- No PostgreSQL Row-Level Security yet; tenant isolation relies on `tenant_id` in every query (F1-30).
+- The gateway rate limit is one bucket shared by all JWT callers, not per tenant or user (F1-21).
+- `POST /v1/chat/messages` is a stub without an LLM: it always places the same fake order.
+- Analytics revenue counts only `OrderCreated.total`; edits and cancellations are ignored (F1-34).
+- Kong answers a wrong HTTP method with 404 and its own 5xx errors are not problem+json
+  (F1-22, F1-26).
 
 ## How the agent workflow works
 
@@ -70,15 +120,15 @@ a hook that formats and lints every edited Python file with ruff.
 
 ## Getting started
 
-Prerequisites: [uv](https://docs.astral.sh/uv/), Git, Docker Desktop (from Iteration 1).
+Prerequisites: [uv](https://docs.astral.sh/uv/), Git, Docker Desktop.
 
 ```bash
 git clone https://github.com/amirhosseintl04/restaurant-smart-ordering.git
 cd restaurant-smart-ordering
 cp .env.example .env          # fill in local values; .env is git-ignored
-uv sync                       # provisions Python 3.12 from .python-version (from Iteration 1)
+uv sync                       # provisions Python 3.12 from .python-version
 uv run pytest
-docker compose --env-file .env -f deploy/docker-compose.yml up -d   # infrastructure; see deploy/README.md
+docker compose --env-file .env -f deploy/docker-compose.yml up -d   # infrastructure only; add --profile services for the seven services
 ```
 
 ## License

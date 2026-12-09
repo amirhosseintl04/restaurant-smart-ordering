@@ -284,6 +284,42 @@ guardrails or the technology stack needs a new ADR and the human's approval befo
   `total` on `OrderCancelled`, two SAD diagram arrows).
 - **Related:** SAD 4.2, 6.3, 7.2, 8.3, 9.1, 11.1 to 11.5, ADR-04, ADR-10, backlog I1-02.
 
+## ADR-17: Iteration 1 runtime decisions: in-process workers, delivery semantics, retry flow
+
+- **Status:** Accepted, 2026-12-09
+- **Context:** Building the Iteration 1 skeleton (I1-05, I1-11, I1-12, F1-16, F1-17, F1-29)
+  fixed three runtime behaviours the SAD leaves open: where the outbox relay and the consumers
+  run (SAD 6.3, ADR-10 speaks of a "relay process"), what delivery guarantee consumers can
+  rely on (QA-R1), and how a failed message reaches its retry queue (SAD 10.4 said "nack,
+  retry"). Four copies of the broker connection code existed before F1-29.
+- **Decision:**
+  - The outbox relay and the queue consumers run inside each service's web process, started
+    by the supervisors in `libs/platform/src/platform_lib/background.py`
+    (`relay_supervisor`, `consumer_supervisor`, `background_lifespan`). They reconnect with
+    backoff and report into `/health/ready`. This refines ADR-10: the relay is a background
+    task of the service, not a separate container.
+  - Delivery is at-least-once. Consumers are idempotent through `processed_events`
+    (SAD 6.3) and must not depend on event order: the relay publishes rows in order, but
+    retries, competing consumers and redelivery can reorder them. State derived from events
+    is upserted by `occurred_at` (a later event is never overwritten by an earlier one).
+  - On handler failure the consumer republishes the message to its retry queue (10 s, 1 min,
+    5 min) or to `<queue>.dlq` after the last retry, with publisher confirms, and only then
+    acks the original. This replaces "nack, retry" in SAD 10.4.
+- **Alternatives considered:** A separate relay container and worker container per service
+  (rejected: eight to fifteen more containers on one VM for no isolation benefit at this
+  scale; revisit when a service needs to scale consumers independently of the API). Relying on
+  broker ordering (rejected: not guaranteed once retry queues are used). Nack with
+  dead-lettering to the retry queue (rejected: a lost dead-letter hop loses the retry, while
+  republish-then-ack at worst delivers twice, which idempotency absorbs).
+- **Consequences:** One container per service and one lifecycle to supervise; a crash of the
+  web process stops the relay too, and several API replicas run several relays, which is safe
+  because rows are claimed before publishing. A failing outbox row blocks later rows of that
+  service (head-of-line); alerting on `attempts` is open (F1-27). Duplicates are expected, so
+  every consumer needs a `processed_events` check. No contract changes.
+- **Related:** SAD 6.3, 7.3, 10.4, ADR-05, ADR-10, QA-R1, backlog I1-05, I1-11, I1-12, F1-16,
+  F1-17, F1-27, F1-29.
+
+
 ---
 
 ## Template for new ADRs
