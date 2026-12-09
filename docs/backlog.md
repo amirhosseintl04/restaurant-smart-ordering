@@ -130,7 +130,27 @@ Gaps found while writing the contracts. The SAD stays as is until the decision i
 | D1-04 (G7) | `OrderCancelled` has no `total`; Analytics needs it to subtract a cancelled sale. Add as an optional field (SAD 7.4 rule 1) | Iteration 4 | [ ] |
 | D1-05 (G8) | SAD diagrams miss Identity → RabbitMQ (12.2) and the Conversation → Catalog snapshot call (6.1, 12.2) | Iteration 1, I1-17 Done in I1-17 (SAD 6.1, 12.2). | [x] |
 
-## Iteration 2 — Ordering core (high level)
+## Iteration 2 — Ordering core: plan toward the demo (2026-12-09)
+
+Demo goal: a Persian message sent by direct API call through Kong becomes an order, followed by
+one rule-based suggestion that can be accepted or declined. All agents run on Sonnet (passed
+explicitly). Lean mode: reviews only for I2-05 and I2-07.
+
+| ID | Task | Needs | Status |
+| --- | --- | --- | --- |
+| I2-01 | `LLMProvider` and `EmbeddingProvider` in Conversation: configurable OpenAI-compatible client (base URL, chat model, embedding model, vector size, timeout; no provider-specific code) and a deterministic stub; ports are in `application/llm_ports.py`; F1-11 folds in if the CI lock is touched | — | [~] |
+| I2-02 | Persian text normalization (digits, letter variants, colloquial forms), pure code | — | [~] |
+| I2-03a | Catalog publishes `MenuItemUpdated`, `MenuItemAvailabilityChanged`, `PromotionActivated`, `PromotionExpired` (with complements) through the outbox | — | [~] |
+| I2-03b | Conversation menu projection with embeddings, consumer of `catalog.*`, snapshot rebuild | I2-01, I2-03a | [ ] |
+| I2-04 | Hybrid retrieval (pgvector + trigram) over the projection | I2-01, I2-03b | [ ] |
+| I2-05 | Structured extraction restricted to retrieved candidate IDs, SAD 9.3 validation; live accuracy run needs the golden set and an API key; ADR-13 after it | I2-01, I2-04 | [ ] |
+| I2-06 | Rule-based suggestion engine, accept and decline buttons, `Suggestion*` events, Order edits through the existing PATCH (F1-15 folds in) | I2-03a | [ ] |
+| I2-07 | Chat pipeline replaces the stub: normalize, retrieve, extract, order, suggest; template reply fallback, optional LLM phrasing | I2-02, I2-05, I2-06 | [ ] |
+| I2-08 | Demo end-to-end test and demo script (F1-22 and F1-26 fold in if the gateway route is touched) | all above | [ ] |
+
+Earlier high-level list for reference:
+
+### Iteration 2 — high-level scope
 
 AI-core tasks in Conversation (retrieval, extraction, suggestion engine, prompt work) are
 delegated to the implementer with `model: fable`, `effort: high` from this iteration on.
