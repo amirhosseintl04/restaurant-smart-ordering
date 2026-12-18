@@ -143,10 +143,10 @@ explicitly). Lean mode: reviews only for I2-05 and I2-07.
 | I2-03a | Catalog publishes `MenuItemUpdated`, `MenuItemAvailabilityChanged`, `PromotionActivated`, `PromotionExpired` (with complements) through the outbox | — | Done: merged `980b068`; Catalog events and `publish_menu` command. | [x] |
 | I2-03b | Conversation menu projection with embeddings, consumer of `catalog.*`, snapshot rebuild | I2-01, I2-03a | Done: merged with I2-06 (`0003_merge` migration); embedding call runs inside the consumer transaction (pool of 1). | [x] |
 | I2-04 | Hybrid retrieval (pgvector + trigram) over the projection | I2-01, I2-03b Done: merged; eval on the draft golden set with stub embeddings gave recall@8 1.000 (lexical alone); floors need re-tuning with a real embedding model. | [x] |
-| I2-05 | Structured extraction restricted to retrieved candidate IDs, SAD 9.3 validation; live accuracy run needs the golden set and an API key; ADR-13 after it | I2-01, I2-04 | [~] |
+| I2-05 | Structured extraction restricted to retrieved candidate IDs, SAD 9.3 validation; live accuracy run needs the golden set and an API key; ADR-13 after it | I2-01, I2-04 | Done: merged `400eb32`; rule-based fallback runs without a key; the live LLM path is tested with stubs only (needs the key, `LLM_PROVIDER=openai` and the corrected golden set; the breaker is wired in the factory). | [x] |
 | I2-06 | Rule-based suggestion engine, accept and decline buttons, `Suggestion*` events, Order edits through the existing PATCH (F1-15 folds in) | I2-03a | Done: merged; the real `MenuReader` over the projection is wired in I2-07. | [x] |
-| I2-07 | Chat pipeline replaces the stub: normalize, retrieve, extract, order, suggest; template reply fallback, optional LLM phrasing | I2-02, I2-05, I2-06 | [~] |
-| I2-08 | Demo end-to-end test and demo script (F1-22 and F1-26 fold in if the gateway route is touched) | all above | [~] |
+| I2-07 | Chat pipeline replaces the stub: normalize, retrieve, extract, order, suggest; template reply fallback, optional LLM phrasing | I2-02, I2-05, I2-06 | Done: merged `400eb32`; remove, change and cancel by chat answer 'not supported' (D1-01). | [x] |
+| I2-08 | Demo end-to-end test and demo script (F1-22 and F1-26 fold in if the gateway route is touched) | all above | Done: merged `400eb32`; `scripts/demo/demo.sh` and `demo.ps1` both run on a fresh stack; e2e (2) and acceptance (10) pass. | [x] |
 
 Earlier high-level list for reference:
 
