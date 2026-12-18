@@ -69,6 +69,24 @@ class Stack:
         result = self.compose("up", "-d", "--build", "--wait", "--wait-timeout", "300")
         if result.returncode != 0:
             raise RuntimeError(f"compose up failed:\n{result.stdout}\n{result.stderr}")
+        self.rebuild_projection()
+
+    def rebuild_projection(self, tenant: str = "rest_42") -> None:
+        """Fill Conversation's menu projection from Catalog's snapshot (SAD 8.3); the chat
+        pipeline retrieves from it, so every chat test needs it."""
+        result = self.compose(
+            "exec",
+            "-T",
+            "conversation-svc",
+            "python",
+            "-m",
+            "conversation_service.rebuild_projection",
+            "--tenant",
+            tenant,
+            timeout=300,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"projection rebuild failed:\n{result.stdout}\n{result.stderr}")
 
     def down(self) -> None:
         self.compose("down", "-v", "--rmi", "local", "--remove-orphans")

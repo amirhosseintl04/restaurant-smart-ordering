@@ -86,13 +86,48 @@ One path-filtered GitHub Actions pipeline per workspace member, plus a `contract
 a light structure check; each job installs only its own member (ADR-15, workflows in
 [`.github/workflows/`](.github/workflows/)).
 
+## Demo
+
+The chat pipeline runs without any API key: with `LLM_PROVIDER=stub` (the default in
+`.env.example`) a deterministic rule-based extractor and a hash-based embedding stand in for
+the LLM. Prices, availability and totals always come from Catalog and Order.
+
+**Prerequisites:** Docker Desktop (Compose v2) and `curl`; the first build takes several minutes.
+
+**Start and run** (one command builds the stack, loads the menu projection and sends the
+four messages through Kong):
+
+```bash
+cp .env.example .env                  # once, placeholders only
+bash scripts/demo/demo.sh             # Linux, macOS, Git Bash
+powershell -File scripts/demo/demo.ps1   # Windows PowerShell
+```
+
+By hand: `docker compose --env-file .env -f deploy/docker-compose.yml --profile services up -d --build --wait`,
+then `docker compose --env-file .env -f deploy/docker-compose.yml --profile services exec conversation-svc python -m conversation_service.rebuild_projection --tenant rest_42`.
+
+**What you see**, for tenant `rest_42`: (1) «دو تا همبر مرغ با یه نوشابه خانواده» places an
+order (total 410000) and offers a suggestion; (2) the accept button action adds it and Order
+returns the new total (458000); (3) «سیب زمینی چنده؟» is answered with the menu price;
+(4) «هوا چطوره؟» gets a polite out-of-scope reply. The script also prints the Notification
+`would_notify` log lines of the new order. `uv run pytest tests/e2e` checks the same flow.
+
+**Use a real LLM later:** in `.env` set `LLM_PROVIDER=openai`, `LLM_API_BASE`, `LLM_API_KEY`,
+`LLM_MODEL`, `EMBEDDING_MODEL` and `EMBEDDING_DIM`, restart `conversation-svc`, and rebuild the
+projection (embeddings change). Check the provider first with
+`services/conversation/scripts/llm_smoke.py`. On any LLM error or an open circuit breaker the
+rule-based extractor takes over.
+
+**Stop:** `docker compose --env-file .env -f deploy/docker-compose.yml --profile services down -v`.
+
 ### Known limitations after Iteration 1
 
 - A never-seen tenant counts as active in Order, because no registration flow exists yet.
 - The Catalog demo seed (`rest_42`) is applied in every environment, not only development (F1-31).
 - No PostgreSQL Row-Level Security yet; tenant isolation relies on `tenant_id` in every query (F1-30).
 - The gateway rate limit is one bucket shared by all JWT callers, not per tenant or user (F1-21).
-- `POST /v1/chat/messages` is a stub without an LLM: it always places the same fake order.
+- (Closed by the demo task) `POST /v1/chat/messages` now runs retrieval, extraction and the
+  suggestion engine; removing items, changing quantities and cancelling are not supported yet.
 - Analytics revenue counts only `OrderCreated.total`; edits and cancellations are ignored (F1-34).
 - Kong answers a wrong HTTP method with 404 and its own 5xx errors are not problem+json
   (F1-22, F1-26).
