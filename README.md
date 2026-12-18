@@ -147,6 +147,8 @@ rule-based extractor takes over.
 - Analytics revenue counts only `OrderCreated.total`; edits and cancellations are ignored (F1-34).
 - Kong answers a wrong HTTP method with 404 and its own 5xx errors are not problem+json
   (F1-22, F1-26).
+- The rule-based fallback extractor drops a quantity placed after a split item name
+  («هم برگر مرغ ميخوام دو تا» orders 1); the LLM extraction path handles it (F1-38).
 
 ## How the agent workflow works
 

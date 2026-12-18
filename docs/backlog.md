@@ -117,6 +117,7 @@ Findings fixed in the fix round of each task are not listed. Decisions of 2026-1
 | F1-35 | Analytics: add `suggestion_stats` with the Iteration 2 suggestion events and align the SAD 8.1 row (docs-writer) | Iteration 2 | [ ] |
 | F1-36 | Docs: SAD 10.4 still says "nack, retry"; the runner republishes to the retry queue with confirms, then acks (F1-17). README notes: Notification sends `OrderUpdated` to staff; I1-15 asserts the `would_notify` log line with `correlation_id` | I1-17 Done in I1-17 (SAD 10.4; README notes). | [x] |
 | F1-37 | Consistency: Notification handlers import the ORM model (Analytics uses a store port); Analytics runs its consumer on the API engine (Notification uses a one-connection engine) | With F1-29 Done with F1-29 (Notification handler port left as is). | [x] |
+| F1-38 | Known limit of the rule-based fallback extractor: a quantity placed after a split item name is dropped (trial of 15 colloquial messages: 14 correct; «هم برگر مرغ ميخوام دو تا» ordered 1 instead of 2). The LLM path handles it; improve the fallback parser or re-measure with the LLM on the corrected golden set | Iteration 2 live accuracy run | [ ] |
 
 ### Contract debt from I1-02 (recorded 2026-11-14)
 
