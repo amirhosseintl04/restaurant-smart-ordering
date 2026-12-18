@@ -112,6 +112,45 @@ returns the new total (458000); (3) «سیب زمینی چنده؟» is answered
 (4) «هوا چطوره؟» gets a polite out-of-scope reply. The script also prints the Notification
 `would_notify` log lines of the new order. `uv run pytest tests/e2e` checks the same flow.
 
+**Demo menu of `rest_42`** (20 items, prices in Toman; Catalog migration `0004`). Promotions are
+active until 2030 and applied by Catalog at order time.
+
+| id | name | category | price | promotion |
+| --- | --- | --- | --- | --- |
+| p_12 | همبرگر مرغ | برگر | 185000 | |
+| p_13 | همبرگر گوشت | برگر | 230000 | |
+| p_14 | چیزبرگر | برگر | 215000 | |
+| p_44 | سیب‌زمینی سرخ‌کرده | پیش‌غذا | 60000 | 20 % |
+| p_45 | حلقه پیاز | پیش‌غذا | 55000 | 25 % |
+| p_46 | سالاد فصل | پیش‌غذا | 50000 | |
+| p_47 | ناگت مرغ | پیش‌غذا | 120000 | |
+| p_61 | کباب کوبیده | کباب | 280000 | |
+| p_62 | جوجه کباب | کباب | 320000 | |
+| p_63 | کباب برگ | کباب | 450000 | |
+| p_71 | پیتزا مخصوص | پیتزا | 340000 | |
+| p_72 | پیتزا پپرونی | پیتزا | 310000 | |
+| p_73 | پیتزا مرغ و قارچ | پیتزا | 295000 | |
+| p_31 | نوشابه خانواده | نوشیدنی | 40000 | |
+| p_32 | دوغ | نوشیدنی | 30000 | |
+| p_33 | آب معدنی | نوشیدنی | 15000 | 10 % |
+| p_34 | لیموناد | نوشیدنی | 55000 | |
+| p_81 | تیرامیسو | دسر | 95000 | 15 % |
+| p_82 | براونی | دسر | 85000 | |
+| p_83 | بستنی سنتی | دسر | 70000 | |
+
+Example messages and the suggestion they trigger (one per reply, two per order; manager
+priority first, then promotion, SAD 9.4):
+
+| message | order | suggestion |
+| --- | --- | --- |
+| دو تا همبر مرغ با یه نوشابه خانواده | 410000 | fries, promotion (p_44) |
+| یه چیزبرگر و ناگت | 335000 | fries, promotion (p_44) |
+| یه کوبیده و یه دوغ | 310000 | بستنی سنتی, complement (p_83) |
+| سه تا جوجه کباب با نوشابه | 1000000 | دوغ, complement (p_32) |
+| دو تا پیتزا پپرونی | 620000 | لیموناد, complement (p_34) |
+| یه براونی | 85000 | تیرامیسو, promotion (p_81) |
+| یه همبر | no order | the bare word «همبر» is deliberately not an alias of one burger; the bot answers that it cannot place it |
+
 ### Presentation UI
 
 For a talk, a local chat page shows the customer view and, under every exchange, the API call
