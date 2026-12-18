@@ -38,6 +38,7 @@ from conversation_service.domain.replies import (
     order_status_reply,
     price_reply,
     unclear_items_reply,
+    unmatched_part_sentence,
 )
 
 
@@ -140,6 +141,8 @@ class ChatPipeline:
         reply = order_placed_reply(outcome)
         if offer is not None:
             reply = f"{reply} {offer.sentence}"
+        if extraction.unmatched_mentions:
+            reply = f"{reply} {unmatched_part_sentence(extraction.unmatched_mentions)}"
         return ChatReply(session_id=session_id, reply=reply, order=outcome, suggestion=offer)
 
     @staticmethod

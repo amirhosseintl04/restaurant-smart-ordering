@@ -31,6 +31,12 @@ def unclear_items_reply(mentions: tuple[str, ...]) -> str:
     return f"درباره‌ی {quoted} مطمئن نشدم. دقیق‌تر بگو کدوم آیتم منو رو می‌خوای و چند تا."
 
 
+def unmatched_part_sentence(phrases: tuple[str, ...]) -> str:
+    """One short sentence after the order confirmation naming what was not understood."""
+    quoted = "، ".join(f"«{p}»" for p in phrases)
+    return f"{quoted} رو متوجه نشدم، لطفاً دوباره بگو."
+
+
 def item_unavailable_reply(name: str) -> str:
     return f"متأسفم، {name} امروز موجود نیست. لطفاً یه آیتم دیگه انتخاب کن."
 

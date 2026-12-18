@@ -114,6 +114,9 @@ def test_snapshot_example_matches_seed(client: TestClient) -> None:
             assert actual_promotion == example_promotion
             example_item.pop("active_promotion")
             actual.pop("active_promotion")
+        # The seed may carry more aliases than the illustrative contract example shows
+        # (bare «همبر» and «همبرگر» were added to p_12); every example alias must be present.
+        assert set(example_item.pop("aliases")) <= set(actual.pop("aliases"))
         assert actual == example_item
 
 

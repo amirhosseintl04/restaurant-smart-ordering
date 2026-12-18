@@ -154,6 +154,14 @@ def test_text_places_order_from_extraction_with_key() -> None:
     assert store.replies[0]["reply_to"] == "m-1"
 
 
+def test_unmatched_part_is_named_after_the_confirmation() -> None:
+    orders = StubOrders(ORDER)
+    result, _ = run(message("دو تا قورمه سبزی با یه نوشابه خانواده"), orders)
+    assert result.order == ORDER
+    assert orders.calls[0]["lines"] == (OrderLine("p_31", 1),)
+    assert result.reply.endswith("«قورمه سبزی» رو متوجه نشدم، لطفاً دوباره بگو.")
+
+
 def test_rejection_becomes_clarification() -> None:
     orders = StubOrders(OrderRejected(RejectionReason.ITEM_UNAVAILABLE))
     result, store = run(message(), orders)

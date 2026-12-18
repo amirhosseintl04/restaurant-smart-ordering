@@ -92,6 +92,60 @@ def test_ambiguous_alias_is_reported_not_guessed() -> None:
     assert result.unresolved_mentions == ("نوشابه",)
 
 
+# --- bare alias vs full names, unmatched phrases ---
+
+BURGERS = [
+    cand("p_12", "همبرگر مرغ", "همبر", "همبرگر"),
+    cand("p_13", "همبرگر گوشت", "همبر گوشت"),
+    cand("p_14", "چیزبرگر", "چیز برگر"),
+    cand("p_09", "نوشابه خانواده", "نوشابه"),
+]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("دو تا همبرگر گوشت", {"p_13": 2}),
+        ("دو تا همبرگر گوشت با یه نوشابه", {"p_13": 2, "p_09": 1}),
+        ("دو تا همبر گوشت", {"p_13": 2}),
+        ("یه چیزبرگر", {"p_14": 1}),
+        ("دو تا همبر با یه نوشابه خانواده", {"p_12": 2, "p_09": 1}),
+        ("سه تا همبرگر", {"p_12": 3}),
+    ],
+)
+def test_longest_span_wins_so_bare_alias_never_double_orders(text, expected) -> None:
+    result = extract(text, BURGERS)
+    assert {i.product_id: i.qty for i in result.items} == expected
+    assert result.unmatched_mentions == ()
+
+
+def test_unmatched_phrase_is_reported_and_rest_still_ordered() -> None:
+    result = extract("دو تا قورمه سبزی با یه نوشابه خانواده", BURGERS)
+    assert [(i.product_id, i.qty) for i in result.items] == [("p_09", 1)]
+    assert result.unmatched_mentions == ("قورمه سبزی",)
+    assert not result.needs_clarification
+
+
+def test_nothing_understood_stays_out_of_scope() -> None:
+    result = extract("دو تا قورمه سبزی", BURGERS)
+    assert result.intent is Intent.OUT_OF_SCOPE
+    assert result.unmatched_mentions == ()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "سلام یه همبر مرغ میخوام",
+        "دو تا همبرگر گوشت بده لطفا",
+        "یه چیزبرگر و یه نوشابه برام بیار",
+        "سلام، دو تا همبرگر برای شام",
+        "یه همبرگر هم اضافه کن",
+    ],
+)
+def test_no_unmatched_phrase_on_clean_messages(text) -> None:
+    assert extract(text, BURGERS).unmatched_mentions == ()
+
+
 # --- validation (SAD 9.3) ---
 
 
