@@ -117,8 +117,9 @@ def test_snapshot_shape(client: TestClient) -> None:
     assert set(body) == {"generated_at", "items", "next_cursor"}
     assert body["generated_at"] == "2026-11-18T10:00:00Z"
     assert body["next_cursor"] is None
-    assert [i["product_id"] for i in body["items"]] == ["p_12", "p_31", "p_44"]
-    burger, drink, fries = body["items"]
+    by_id = {i["product_id"]: i for i in body["items"]}
+    assert len(by_id) == 20
+    burger, drink, fries = by_id["p_12"], by_id["p_31"], by_id["p_44"]
     assert set(burger) == {
         "product_id",
         "name",
@@ -153,7 +154,8 @@ def test_snapshot_pagination(client: TestClient) -> None:
         cursor = body["next_cursor"]
         if cursor is None:
             break
-    assert (pages, seen) == (2, ["p_12", "p_31", "p_44"])
+    assert pages == 10
+    assert seen == sorted(seen) and len(set(seen)) == 20 and seen[:2] == ["p_12", "p_13"]
 
 
 def test_snapshot_invalid_query_is_422(client: TestClient) -> None:
@@ -169,7 +171,7 @@ def test_snapshot_invalid_query_is_422(client: TestClient) -> None:
 
 def test_snapshot_does_not_see_other_tenant(client: TestClient, other_tenant: str) -> None:
     mine = client.get(SNAPSHOT, headers=TENANT).json()
-    assert [i["product_id"] for i in mine["items"]] == ["p_12", "p_31", "p_44"]
+    assert "p_99" not in {i["product_id"] for i in mine["items"]}
     assert mine["items"][0]["name"] == "همبرگر مرغ"
 
     theirs = client.get(SNAPSHOT, headers={"X-Tenant-Id": other_tenant}).json()

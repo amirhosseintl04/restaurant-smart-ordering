@@ -193,11 +193,12 @@ def test_expiry_publishes_once_and_pricing_ignores_expired(engine: AsyncEngine) 
     # promo_7 runs until 2030: nothing is due now.
     assert asyncio.run(expire_once(sessions, NOW)) == 0
     after_window = datetime(2031, 1, 1, tzinfo=UTC)
-    assert asyncio.run(expire_once(sessions, after_window)) == 1
+    assert asyncio.run(expire_once(sessions, after_window)) == 4
     assert asyncio.run(expire_once(sessions, after_window)) == 0  # once
     rows = outbox(engine)
-    assert [r.event_type for r in rows] == ["PromotionExpired"]
-    assert rows[0].payload["data"] == {"promotion_id": "promo_7", "product_id": "p_44"}
+    assert [r.event_type for r in rows] == ["PromotionExpired"] * 4
+    promo_7 = next(r for r in rows if r.payload["data"]["promotion_id"] == "promo_7")
+    assert promo_7.payload["data"] == {"promotion_id": "promo_7", "product_id": "p_44"}
     assert_valid(rows)
 
     async def promotions():
@@ -220,13 +221,13 @@ def test_expired_early_promotion_does_not_price(engine: AsyncEngine) -> None:
 
 def test_publish_menu_stages_seed_events(engine: AsyncEngine) -> None:
     result = asyncio.run(publish_menus(session_factory(engine), [TENANT], NOW))
-    assert result == {TENANT: 7}  # 3 items x 2 events + promo_7
+    assert result == {TENANT: 44}  # 20 items x 2 events + 4 promotions
     rows = outbox(engine)
     assert_valid(rows)
     kinds = sorted(r.event_type for r in rows)
-    assert kinds.count("MenuItemUpdated") == 3
-    assert kinds.count("MenuItemAvailabilityChanged") == 3
-    assert kinds.count("PromotionActivated") == 1
+    assert kinds.count("MenuItemUpdated") == 20
+    assert kinds.count("MenuItemAvailabilityChanged") == 20
+    assert kinds.count("PromotionActivated") == 4
     p12 = next(
         r.payload["data"]
         for r in rows
@@ -243,7 +244,7 @@ def test_publish_menu_skips_expired_and_past_promotions(engine: AsyncEngine) -> 
     result = asyncio.run(
         publish_menus(session_factory(engine), [TENANT], datetime(2031, 1, 1, tzinfo=UTC))
     )
-    assert result == {TENANT: 6}
+    assert result == {TENANT: 40}
 
 
 def test_tenant_isolation(engine: AsyncEngine, other_tenant: str) -> None:
