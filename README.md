@@ -188,6 +188,11 @@ rule-based extractor takes over.
   (F1-22, F1-26).
 - The rule-based fallback extractor drops a quantity placed after a split item name
   («هم برگر مرغ ميخوام دو تا» orders 1); the LLM extraction path handles it (F1-38).
+- A bare «همبر» gets no order, because no burger has it as an alias and there is no clarifying
+  question yet; the customer must name the burger.
+- A promoted item without a complement link (for example آب معدنی) can be suggested after a
+  dessert or drink order: SAD 9.4 candidates are the complements plus all items with an active
+  promotion.
 
 ## How the agent workflow works
 
