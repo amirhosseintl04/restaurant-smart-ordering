@@ -219,7 +219,7 @@ def test_factory_openai_builds_clients_and_requires_config() -> None:
         embedding_model="e",
         embedding_dim=8,
     )
-    assert isinstance(build_llm_provider(conf), OpenAICompatibleLLMProvider)
+    assert isinstance(build_llm_provider(conf)._inner, OpenAICompatibleLLMProvider)  # breaker
     built = build_embedding_provider(conf)
     assert isinstance(built, OpenAICompatibleEmbeddingProvider)
     assert built.dimension == 8

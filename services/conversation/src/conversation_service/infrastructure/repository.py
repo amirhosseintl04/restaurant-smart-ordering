@@ -106,6 +106,21 @@ class SqlConversationStore:
         )
         return session_id
 
+    async def latest_order_id(self, tenant_id: str, session_id: str) -> str | None:
+        """The order of the newest reply of the session that carried one."""
+        async with self._sessions() as db:
+            return await db.scalar(
+                select(MessageRow.order_id)
+                .where(
+                    MessageRow.tenant_id == tenant_id,
+                    MessageRow.session_id == session_id,
+                    MessageRow.direction == "out",
+                    MessageRow.order_id.is_not(None),
+                )
+                .order_by(MessageRow.created_at.desc(), MessageRow.message_id.desc())
+                .limit(1)
+            )
+
     async def record_reply(
         self,
         *,

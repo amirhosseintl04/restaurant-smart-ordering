@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from conversation_service.api.app import build_app
 from conversation_service.api.settings import ConversationSettings
+from conversation_service.application.retrieval import Candidate
 from conversation_service.domain.suggestions import (
     DECLINED_REPLY,
     SUGGESTION_NOT_VALID_REPLY,
@@ -31,6 +32,9 @@ CHAT = "/v1/chat/messages"
 HEADERS = {"X-Tenant-Id": TENANT, "X-Correlation-Id": "c-7d1e3a90"}
 EVENTS_DIR = Path(__file__).resolve().parents[3] / "contracts" / "events"
 USER = "98123456"
+TEXT = "دو تا همبر مرغ با یه نوشابه خانواده"
+PRICES = {"p_12": 185000, "p_31": 40000, "p_44": 50000, "p_50": 25000}
+ALIASES = {"p_12": ("همبر مرغ",), "p_31": ("نوشابه",), "p_44": ("سیب زمینی",), "p_50": ()}
 
 MENU = {
     "p_12": MenuProduct("p_12", "همبرگر مرغ", True, (Complement("p_44", 1), Complement("p_50", 2))),
@@ -55,6 +59,14 @@ class FakeMenu:
         return [p for p in self.products.values() if p.promotion]
 
 
+class FakeRetriever:
+    async def retrieve(self, tenant_id: str, text: str, *, top_k: int = 8) -> list[Candidate]:
+        return [
+            Candidate(p, MENU[p].name, ALIASES[p], PRICES[p], True, None, None, rank, "lexical")
+            for rank, p in enumerate(MENU, start=1)
+        ]
+
+
 def make_client(engine: AsyncEngine, fake_order, menu_reader=None) -> TestClient:
     settings = ConversationSettings(
         service_name="conversation-service",
@@ -66,6 +78,7 @@ def make_client(engine: AsyncEngine, fake_order, menu_reader=None) -> TestClient
         engine=engine,
         order_transport=httpx.MockTransport(fake_order),
         menu_reader=menu_reader,
+        retriever=FakeRetriever(),
         connect_broker=False,
         configure_logs=False,
     )
@@ -73,7 +86,7 @@ def make_client(engine: AsyncEngine, fake_order, menu_reader=None) -> TestClient
 
 
 def text(message_id: str, user: str = USER) -> dict:
-    return {"channel": "bale", "external_user_id": user, "message_id": message_id, "text": "سلام"}
+    return {"channel": "bale", "external_user_id": user, "message_id": message_id, "text": TEXT}
 
 
 def action(message_id: str, action_id: str, suggestion_id: str, user: str = USER) -> dict:

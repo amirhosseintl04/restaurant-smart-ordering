@@ -1,7 +1,13 @@
 """Build the configured providers (SAD 9.7)."""
 
 from conversation_service.api.settings import ConversationSettings
+from conversation_service.application.extraction import (
+    Extractor,
+    LLMExtractor,
+    RuleBasedExtractor,
+)
 from conversation_service.application.llm_ports import EmbeddingProvider, LLMProvider
+from conversation_service.infrastructure.llm.circuit_breaker import CircuitBreakerLLMProvider
 from conversation_service.infrastructure.llm.openai_compatible import (
     OpenAICompatibleEmbeddingProvider,
     OpenAICompatibleLLMProvider,
@@ -20,14 +26,26 @@ def _key(settings: ConversationSettings) -> str | None:
 
 
 def build_llm_provider(settings: ConversationSettings) -> LLMProvider:
+    """The configured provider, wrapped in the circuit breaker (SAD 6.3, 9.5)."""
     if settings.llm_provider == "stub":
         return StubLLMProvider()
-    return OpenAICompatibleLLMProvider(
-        base_url=_require(settings.llm_api_base, "LLM_API_BASE"),
-        api_key=_key(settings),
-        model=_require(settings.llm_model, "LLM_MODEL"),
-        timeout=settings.llm_timeout_seconds,
+    return CircuitBreakerLLMProvider(
+        OpenAICompatibleLLMProvider(
+            base_url=_require(settings.llm_api_base, "LLM_API_BASE"),
+            api_key=_key(settings),
+            model=_require(settings.llm_model, "LLM_MODEL"),
+            timeout=settings.llm_timeout_seconds,
+        )
     )
+
+
+def build_extractor(settings: ConversationSettings) -> Extractor:
+    """Rule-based extraction for `LLM_PROVIDER=stub`; otherwise the LLM extractor, which falls
+    back to the rule-based one on `LLMError` or an open circuit (SAD 9.5)."""
+    rules = RuleBasedExtractor()
+    if settings.llm_provider == "stub":
+        return rules
+    return LLMExtractor(build_llm_provider(settings), rules, timeout=settings.llm_timeout_seconds)
 
 
 def build_embedding_provider(settings: ConversationSettings) -> EmbeddingProvider:

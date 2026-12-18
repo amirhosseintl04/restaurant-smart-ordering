@@ -1,7 +1,9 @@
 """Fake order end to end (I1-15; SAD 10.1, 6.1, 13.2).
 
-POST /v1/chat/messages through Kong -> Conversation (stub) -> Order -> Catalog, then the outbox,
-RabbitMQ, Notification (`would_notify`) and Analytics. Run with `uv run pytest tests/e2e`.
+POST /v1/chat/messages through Kong -> Conversation (real pipeline, stub LLM) -> Order -> Catalog,
+then the outbox, RabbitMQ, Notification (`would_notify`) and Analytics. Run with
+`uv run pytest tests/e2e`. Other e2e tests share the stack, so effects are counted against a
+baseline and the outbox is filtered by this test's correlation_id.
 """
 
 import time
@@ -31,11 +33,11 @@ def poll(fn, timeout: float = 30.0, interval: float = 1.0):
     pytest.fail(f"condition not met within {timeout}s; last value: {last!r}")
 
 
-def order_created_outbox(stack: Stack) -> list[list[str]]:
+def order_created_outbox(stack: Stack, correlation_id: str) -> list[list[str]]:
     return stack.psql(
         "order_db",
         "select event_id, correlation_id, (published_at is not null) from outbox "
-        "where event_type = 'OrderCreated'",
+        f"where event_type = 'OrderCreated' and correlation_id = '{correlation_id}'",
     )
 
 
@@ -49,9 +51,10 @@ def downstream_state(stack: Stack) -> dict:
     return {"deliveries": int(deliveries), "counter": int(counters), "revenue": int(revenue)}
 
 
-def _settled(stack: Stack) -> dict | None:
+def _settled(stack: Stack, base: dict) -> dict | None:
     state = downstream_state(stack)
-    return state if state["deliveries"] and state["counter"] else None
+    delta = {k: state[k] - base[k] for k in state}
+    return delta if delta["deliveries"] and delta["counter"] else None
 
 
 def test_fake_order_end_to_end(stack: Stack):
@@ -65,6 +68,7 @@ def test_fake_order_end_to_end(stack: Stack):
     }
     headers = {"apikey": api_key, "X-Correlation-Id": correlation_id}
     url = f"{stack.base_url}/v1/chat/messages"
+    baseline = downstream_state(stack)
     with httpx.Client(trust_env=False, timeout=15) as client:
         # Step 2: the order through the gateway.
         first = client.post(url, json=body, headers=headers)
@@ -78,10 +82,12 @@ def test_fake_order_end_to_end(stack: Stack):
         order_id = data["order"]["order_id"]
 
         # Step 3: outbox published, Notification delivery, Analytics counters.
-        outbox = poll(lambda: [r for r in order_created_outbox(stack) if r[2] == "t"])
+        outbox = poll(
+            lambda: [r for r in order_created_outbox(stack, correlation_id) if r[2] == "t"]
+        )
         assert len(outbox) == 1
         assert outbox[0][1] == correlation_id
-        state = poll(lambda: _settled(stack))
+        state = poll(lambda: _settled(stack, baseline))
         assert state == {"deliveries": 1, "counter": 1, "revenue": 410000}
         poll(lambda: "would_notify" in stack.logs("notification-svc"))
 
@@ -113,8 +119,8 @@ def test_fake_order_end_to_end(stack: Stack):
         assert second.json()["order"]["order_id"] == order_id
         assert second.json()["order"]["total"] == 410000
         time.sleep(5)  # give a wrongly created duplicate time to travel through the system
-        assert len(order_created_outbox(stack)) == 1
-        assert downstream_state(stack) == state
+        assert len(order_created_outbox(stack, correlation_id)) == 1
+        assert downstream_state(stack) == {k: baseline[k] + state[k] for k in state}
 
         # Step 6: gateway rejections are problem+json.
         no_key = client.post(url, json=body, headers={"X-Correlation-Id": correlation_id})
