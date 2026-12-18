@@ -30,7 +30,7 @@ from conversation_service.domain.extraction import (
     Intent,
     validate_extraction,
 )
-from conversation_service.domain.normalization import ZWNJ, normalize_text
+from conversation_service.domain.normalization import COUNTERS, NUMBER_WORDS, ZWNJ, normalize_text
 from platform_lib.context import current_correlation_id
 from platform_lib.logs import get_logger
 
@@ -47,6 +47,56 @@ _BEFORE = re.compile(rf"(?<!\w)(\d+)(?:\s*{_COUNTER})?\s*$")
 # Quantity after a mention: a counter word, or a bare number closing the phrase.
 _AFTER_COUNTED = re.compile(rf"^\s*(\d+)\s*{_COUNTER}(?!\w)")
 _AFTER_BARE = re.compile(r"^\s*(\d+)(?=\s*(?:$|[,.?!]|و(?!\w)|با(?!\w)))")
+
+
+# Words that never name a dish: connectors, verbs, greetings and filler. A run of other words
+# is reported as unmatched only right after a quantity or one of the trigger connectors.
+_TRIGGERS = frozenset({"با", "و", "هم", "ی"})
+_FILLER = frozenset(
+    "لطفا لطفاً سلام ممنون مرسی خب خوب فقط دیگه اینم همین ببخشید من ما برام برای برا واسه به از "
+    "تو در رو را که اگه اگر آره بله می خوام میخوام میخوایم خوایم خواستم بده بدین بدید بیار بیارید "
+    "بفرست سفارش ثبت کن کنید میشه شه میتونم چیزی چیز اینجا الان امشب ناهار شام صبحانه اضافه".split()
+)
+_QTY_TOKEN = re.compile(
+    rf"(?:\d+|{'|'.join(sorted(NUMBER_WORDS, key=len, reverse=True))})(?:{'|'.join(COUNTERS)})?"
+)
+_COUNTER_TOKENS = frozenset(COUNTERS)
+_TOKEN = re.compile(r"\w+|[،,.؟?!؛;:]")
+
+
+def _unmatched_phrases(text: str, mentions: Sequence[tuple[int, int, Candidate]]) -> list[str]:
+    """Item-like phrases no candidate explains: 1 to 3 content words right after a quantity or
+    a connector («دو تا قورمه سبزی»). Conservative: other shapes are left alone."""
+    phrases: list[str] = []
+    run: list[re.Match[str]] = []
+    after_trigger = False
+    discard = False
+
+    def flush() -> None:
+        nonlocal run, discard
+        if run and not discard:
+            phrases.append(text[run[0].start() : run[-1].end()])
+        run, discard = [], False
+
+    for token in _TOKEN.finditer(text):
+        word = token.group()
+        if any(start <= token.start() < end for start, end, _ in mentions):
+            flush()
+            after_trigger = False
+        elif _QTY_TOKEN.fullmatch(word) or word in _COUNTER_TOKENS or word in _TRIGGERS:
+            flush()
+            after_trigger = True
+        elif word in _FILLER or not word[0].isalnum() and word[0] != "_":
+            flush()
+            after_trigger = False
+        elif run or after_trigger:
+            run.append(token)
+            discard = discard or len(run) > 3
+            after_trigger = False
+        else:
+            after_trigger = False
+    flush()
+    return phrases
 
 
 class Extractor(Protocol):
@@ -133,6 +183,7 @@ class RuleBasedExtractor:
             Intent.ADD_ITEMS,
             self._items(text, mentions, quantities=True),
             unresolved_mentions=tuple(ambiguous),
+            unmatched_mentions=tuple(_unmatched_phrases(text, mentions)),
             confidence=0.9,
         )
 

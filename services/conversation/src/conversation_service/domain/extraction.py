@@ -40,6 +40,9 @@ class Extraction:
     items: tuple[ExtractedItem, ...] = ()
     unresolved_mentions: tuple[str, ...] = field(default_factory=tuple)
     confidence: float = 1.0
+    # Phrases the fallback extractor could not match while the rest was understood: the order
+    # is still placed and the reply tells the customer which part was missed.
+    unmatched_mentions: tuple[str, ...] = field(default_factory=tuple)
 
     @property
     def needs_clarification(self) -> bool:
