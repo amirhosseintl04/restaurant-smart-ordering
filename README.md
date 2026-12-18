@@ -112,6 +112,22 @@ returns the new total (458000); (3) «سیب زمینی چنده؟» is answered
 (4) «هوا چطوره؟» gets a polite out-of-scope reply. The script also prints the Notification
 `would_notify` log lines of the new order. `uv run pytest tests/e2e` checks the same flow.
 
+### Presentation UI
+
+For a talk, a local chat page shows the customer view and, under every exchange, the API call
+behind it. Start the demo first (`powershell -File scripts/demo/demo.ps1`), then run ONE command
+in Windows PowerShell and open http://127.0.0.1:8080:
+
+```powershell
+uv run python scripts/demo/ui.py
+```
+
+Each exchange has a collapsed "API" panel: method and URL, headers (the key is masked), JSON
+body, the equivalent `curl` command (with a copy button), status, latency and the pretty-printed
+response. The "Notification log" button lists the last `would_notify` lines. The key comes from
+`GATEWAY_ADAPTER_API_KEY` or `--api-key` (default `replace-me`) and never reaches the browser;
+`--port` and `--gateway` are optional. Stop with Ctrl+C.
+
 **Use a real LLM later:** in `.env` set `LLM_PROVIDER=openai`, `LLM_API_BASE`, `LLM_API_KEY`,
 `LLM_MODEL`, `EMBEDDING_MODEL` and `EMBEDDING_DIM`, restart `conversation-svc`, and rebuild the
 projection (embeddings change). Check the provider first with
