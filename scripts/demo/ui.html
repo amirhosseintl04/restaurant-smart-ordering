@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>دمو سفارش هوشمند</title>
+<style>
+  :root { --bg:#fff; --fg:#111; --muted:#555; --me:#dbeafe; --bot:#f1f5f9; --line:#222; --accent:#0b5cad; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:20px/1.7 Tahoma, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+  main { max-width: 900px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 1.3em; margin: 0 0 8px; }
+  .bar { display:flex; gap:8px; margin: 8px 0; }
+  button { font: inherit; padding: 6px 16px; border: 2px solid var(--accent); background:#fff; color:var(--accent); border-radius: 8px; cursor: pointer; }
+  button:disabled { opacity:.4; cursor: default; }
+  button.primary { background: var(--accent); color:#fff; }
+  input[type=text] { flex:1; font: inherit; padding: 8px 12px; border: 2px solid var(--line); border-radius: 8px; }
+  .ex { margin: 16px 0; }
+  .bubble { padding: 8px 14px; border-radius: 12px; margin: 6px 0; max-width: 85%; white-space: pre-wrap; border: 1px solid #99a; }
+  .me { background: var(--me); margin-inline-end: auto; }
+  .bot { background: var(--bot); margin-inline-start: auto; }
+  .err { background:#fee2e2; border-color:#b91c1c; }
+  .card { border: 2px solid var(--line); border-radius: 10px; padding: 8px 14px; margin: 6px 0; max-width: 85%; }
+  .card div { display:flex; justify-content: space-between; gap: 12px; }
+  .qr { display:flex; gap:8px; flex-wrap: wrap; margin: 6px 0; }
+  details { margin: 4px 0; font-size: .75em; }
+  summary { cursor: pointer; color: var(--muted); }
+  pre { direction: ltr; text-align: left; font: 15px/1.5 Consolas, monospace; background:#111; color:#eee; padding: 10px; border-radius: 8px; overflow:auto; white-space: pre-wrap; word-break: break-all; }
+  .k { color: var(--muted); margin-top: 6px; }
+  #notif { border: 2px dashed var(--line); padding: 8px 12px; margin: 8px 0; display: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>سفارش هوشمند رستوران — دمو</h1>
+  <div class="bar">
+    <input id="text" type="text" placeholder="پیام مشتری را بنویسید و Enter بزنید" autofocus>
+    <button class="primary" id="send">ارسال</button>
+    <button id="nbtn">Notification log</button>
+  </div>
+  <div id="notif"></div>
+  <div id="chat"></div>
+</main>
+<script>
+"use strict";
+const chat = document.getElementById("chat");
+const input = document.getElementById("text");
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const fmt = n => Number(n).toLocaleString("fa-IR");
+
+function apiPanel(r) {
+  const d = el("details");
+  d.appendChild(el("summary", null, "API"));
+  const add = (label, text) => { d.appendChild(el("div", "k", label)); d.appendChild(el("pre", null, text)); };
+  add("Request", r.request.method + " " + r.request.url);
+  add("Headers", JSON.stringify(r.request.headers, null, 2));
+  add("Body", JSON.stringify(r.request.body, null, 2));
+  add("curl", r.request.curl);
+  const copy = el("button", null, "Copy curl");
+  copy.onclick = () => navigator.clipboard && navigator.clipboard.writeText(r.request.curl);
+  d.appendChild(copy);
+  add("Status / latency", r.status + "  |  " + r.latency_ms + " ms");
+  add("Response", JSON.stringify(r.response, null, 2));
+  return d;
+}
+
+function orderCard(o) {
+  const c = el("div", "card");
+  o.items.forEach(i => {
+    const row = el("div");
+    row.appendChild(el("span", null, i.name + " × " + fmt(i.qty)));
+    row.appendChild(el("span", null, fmt(i.unit_price) + " تومان"));
+    c.appendChild(row);
+  });
+  const t = el("div"); t.style.fontWeight = "bold";
+  t.appendChild(el("span", null, "جمع کل — وضعیت: " + o.status));
+  t.appendChild(el("span", null, fmt(o.total) + " تومان"));
+  c.appendChild(t);
+  return c;
+}
+
+async function post(payload, label) {
+  const ex = el("div", "ex");
+  ex.appendChild(el("div", "bubble me", label));
+  chat.prepend(ex);
+  let r;
+  try {
+    const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+    r = await res.json();
+  } catch (e) {
+    ex.appendChild(el("div", "bubble bot err", "ارتباط با سرور دمو قطع است."));
+    return;
+  }
+  if (r.error && !r.request) {
+    ex.appendChild(el("div", "bubble bot err", r.error));
+    return;
+  }
+  if (r.error) {
+    ex.appendChild(el("div", "bubble bot err", r.error));
+    ex.appendChild(apiPanel(r));
+    return;
+  }
+  const resp = r.response || {};
+  ex.appendChild(el("div", "bubble bot" + (r.status === 200 ? "" : " err"), resp.reply || resp.detail || resp.title || ("HTTP " + r.status)));
+  if (resp.order) ex.appendChild(orderCard(resp.order));
+  if (resp.quick_replies && resp.quick_replies.length) {
+    const box = el("div", "qr");
+    resp.quick_replies.forEach(q => {
+      const b = el("button", null, q.label);
+      b.onclick = () => {
+        box.querySelectorAll("button").forEach(x => x.disabled = true);
+        post({ action_id: q.action_id, suggestion_id: resp.suggestion ? resp.suggestion.suggestion_id : "" }, q.label);
+      };
+      box.appendChild(b);
+    });
+    ex.appendChild(box);
+  }
+  ex.appendChild(apiPanel(r));
+}
+
+function send() {
+  const t = input.value.trim();
+  if (!t) return;
+  input.value = "";
+  post({ text: t }, t);
+}
+document.getElementById("send").onclick = send;
+input.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
+
+document.getElementById("nbtn").onclick = async () => {
+  const box = document.getElementById("notif");
+  box.style.display = "block";
+  box.textContent = "";
+  try {
+    const d = await (await fetch("/api/notifications")).json();
+    if (d.message) box.appendChild(el("div", null, d.message));
+    d.lines.forEach(l => box.appendChild(el("pre", null, l)));
+    if (!d.lines.length && !d.message) box.appendChild(el("div", null, "هنوز اعلانی ثبت نشده است."));
+  } catch (e) {
+    box.textContent = "خطا در دریافت لاگ.";
+  }
+};
+</script>
+</body>
+</html>
