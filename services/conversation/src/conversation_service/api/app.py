@@ -18,13 +18,20 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from conversation_service.api.routes import router
 from conversation_service.api.settings import ConversationSettings, get_conversation_settings
+from conversation_service.application.extraction import Extractor
 from conversation_service.application.llm_ports import EmbeddingProvider
+from conversation_service.application.pipeline import ChatPipeline
+from conversation_service.application.retrieval import HybridRetriever, MenuRetriever
 from conversation_service.application.suggestions import MenuReader, SuggestionService
 from conversation_service.infrastructure.catalog_client import (
     HttpCatalogSnapshot,
     build_catalog_client,
 )
-from conversation_service.infrastructure.llm.factory import build_embedding_provider
+from conversation_service.infrastructure.llm.factory import (
+    build_embedding_provider,
+    build_extractor,
+)
+from conversation_service.infrastructure.menu_reader import SqlMenuReader
 from conversation_service.infrastructure.models import ProcessedEvent
 from conversation_service.infrastructure.order_client import ORDER_TIMEOUT_S, HttpOrderGateway
 from conversation_service.infrastructure.projection_consumer import (
@@ -33,6 +40,7 @@ from conversation_service.infrastructure.projection_consumer import (
 )
 from conversation_service.infrastructure.projection_repository import sql_unit_of_work
 from conversation_service.infrastructure.repository import IdFactory, SqlConversationStore, new_id
+from conversation_service.infrastructure.retrieval_repository import SqlRetrievalRepository
 from conversation_service.infrastructure.suggestion_repository import SqlSuggestionStore
 from platform_lib.app import create_app
 from platform_lib.background import (
@@ -63,6 +71,8 @@ def build_app(
     consumer_engine: AsyncEngine | None = None,
     run_consumer_task: bool = True,
     runner: ConsumerRunner = run_consumer,
+    retriever: MenuRetriever | None = None,
+    extractor: Extractor | None = None,
 ) -> FastAPI:
     settings = settings or get_conversation_settings()
     owns_engine = engine is None
@@ -123,10 +133,18 @@ def build_app(
     app.state.engine = engine
     app.state.store = SqlConversationStore(session_factory(engine), id_factory)
     app.state.orders = HttpOrderGateway(order_client)
-    # Without a `MenuReader` the post-order suggestion step is skipped (SAD 9.4); the pipeline
-    # task wires the SQL reader of the menu projection.
+    sessions = session_factory(engine)
+    menu_reader = menu_reader or SqlMenuReader(sessions)
     app.state.suggestions = SuggestionService(
-        SqlSuggestionStore(session_factory(engine)), app.state.orders, id_factory, menu_reader
+        SqlSuggestionStore(sessions), app.state.orders, id_factory, menu_reader
+    )
+    search = SqlRetrievalRepository(sessions)
+    app.state.pipeline = ChatPipeline(
+        retriever or HybridRetriever(search, search, embedder),
+        extractor or build_extractor(settings),
+        app.state.orders,
+        app.state.store,
+        app.state.suggestions,
     )
     app.state.broker = broker
     app.state.relay = relay

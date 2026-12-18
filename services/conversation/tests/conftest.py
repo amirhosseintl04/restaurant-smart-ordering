@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from conversation_service.api.app import build_app
 from conversation_service.api.settings import ConversationSettings
+from conversation_service.application.retrieval import Candidate
 from conversation_service.application.suggestions import MenuReader
 
 SERVICE_DIR = Path(__file__).resolve().parents[1]
@@ -150,6 +151,19 @@ def fake_order() -> FakeOrder:
     return FakeOrder()
 
 
+ALIASES = {"p_12": ("همبر مرغ",), "p_31": ("نوشابه",), "p_44": ("سیب زمینی",), "p_50": ()}
+
+
+class FakeRetriever:
+    """Returns the whole sample menu as candidates (Postgres retrieval is tested separately)."""
+
+    async def retrieve(self, tenant_id: str, text: str, *, top_k: int = 8) -> list[Candidate]:
+        return [
+            Candidate(pid, NAMES[pid], ALIASES[pid], PRICES[pid], True, None, None, rank, "lexical")
+            for rank, pid in enumerate(NAMES, start=1)
+        ]
+
+
 def make_client(
     engine: AsyncEngine, fake_order: FakeOrder, menu_reader: MenuReader | None = None
 ) -> TestClient:
@@ -163,6 +177,7 @@ def make_client(
         engine=engine,
         order_transport=httpx.MockTransport(fake_order),
         menu_reader=menu_reader,
+        retriever=FakeRetriever(),
         connect_broker=False,
         configure_logs=False,
     )

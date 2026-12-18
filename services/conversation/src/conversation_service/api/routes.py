@@ -73,7 +73,7 @@ async def post_chat_message(
         result = await handle_message(
             message,
             request.app.state.store,
-            request.app.state.orders,
+            request.app.state.pipeline,
             request.app.state.suggestions,
         )
     except OrderUnavailableError as exc:

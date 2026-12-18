@@ -1,46 +1,23 @@
-"""The chat turn use case of the Iteration 1 skeleton (SAD 9.1, 9.6; backlog I1-09).
+"""The chat turn use case (SAD 9.1, 9.6; backlog I1-09, I2-07).
 
 A button action goes to the suggestion service (accept and decline, SAD 9.4, ADR-07: no LLM);
-any other action id gets a polite "not supported" reply.
-A text message is recorded and the fixed fake order is forwarded to Order with the idempotency
-key of ADR-16, so a resent `message_id` never creates a second order: Order replays the first
-result. No LLM, retrieval or Identity call yet.
+any other action id gets a polite "not supported" reply. A text message goes through the chat
+pipeline (normalize, retrieve, extract, act), and an order is created in Order with the
+idempotency key of ADR-16, so a resent `message_id` never creates a second order.
 """
 
-from dataclasses import dataclass
+from conversation_service.application.pipeline import ChatPipeline, ChatReply
+from conversation_service.application.ports import ConversationStore, InboundMessage
+from conversation_service.application.suggestions import SuggestionService
+from conversation_service.domain.chat import ACTION_NOT_AVAILABLE_REPLY
 
-from conversation_service.application.ports import (
-    ConversationStore,
-    InboundMessage,
-    OrderGateway,
-    OrderRejected,
-)
-from conversation_service.application.suggestions import SuggestionOffer, SuggestionService
-from conversation_service.domain.chat import (
-    ACTION_NOT_AVAILABLE_REPLY,
-    FAKE_ORDER_LINES,
-    PlacedOrder,
-    clarification_reply,
-    customer_ref,
-    idempotency_key,
-    order_placed_reply,
-)
-
-
-@dataclass(frozen=True, slots=True)
-class ChatReply:
-    """The SAD 9.6 response; `suggestion` and `quick_replies` are set when one is offered."""
-
-    session_id: str
-    reply: str
-    order: PlacedOrder | None
-    suggestion: SuggestionOffer | None = None
+__all__ = ["ChatReply", "handle_message"]
 
 
 async def handle_message(
     message: InboundMessage,
     store: ConversationStore,
-    orders: OrderGateway,
+    pipeline: ChatPipeline,
     suggestions: SuggestionService | None = None,
 ) -> ChatReply:
     """Process one turn. `OrderUnavailableError` propagates (503 upstream-unavailable)."""
@@ -53,28 +30,7 @@ async def handle_message(
         else:
             reply = ChatReply(session_id=session_id, reply=result.reply, order=result.order)
     else:
-        outcome = await orders.create_order(
-            tenant_id=message.tenant_id,
-            customer_ref=customer_ref(message.channel, message.external_user_id),
-            lines=FAKE_ORDER_LINES,
-            idempotency_key=idempotency_key(
-                message.channel, message.external_user_id, message.message_id
-            ),
-        )
-        if isinstance(outcome, OrderRejected):
-            reply = ChatReply(
-                session_id=session_id, reply=clarification_reply(outcome.reason), order=None
-            )
-        else:
-            offer = None
-            if suggestions is not None and suggestions.enabled:
-                offer = await suggestions.suggest_after_order(
-                    tenant_id=message.tenant_id, session_id=session_id, order=outcome
-                )
-            text = order_placed_reply(outcome)
-            if offer is not None:
-                text = f"{text} {offer.sentence}"
-            reply = ChatReply(session_id=session_id, reply=text, order=outcome, suggestion=offer)
+        reply = await pipeline.handle_text(message, session_id)
 
     await store.record_reply(
         tenant_id=message.tenant_id,
